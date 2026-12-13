@@ -10,6 +10,7 @@ const Store = (function () {
 
   const DEFAULT_SETTINGS = {
     accent: 'en-GB',          // 'en-GB'(英音) | 'en-US'(美音)
+    appearance: { theme: 'glass', reducedMotion: false },
     rate: 0.95,               // 语速
     language: 'en',           // 默认学习语言（可扩展）
     ai: {
@@ -20,7 +21,8 @@ const Store = (function () {
       presetPrompt:
         'You are an expert IELTS speaking examiner and coach. ' +
         'Given an IELTS speaking question, provide a natural, fluent sample answer ' +
-        'that would score Band 7.5–8.5. Use varied vocabulary and grammar. ' +
+        'that would score Band {targetBand}. ' +
+        'Stick mainly to senior high and CET-4 vocabulary with occasional proper advanced expressions. ' +
         'For Part 2, aim for ~2 minutes of speech; for Part 1/3, keep it natural and concise. ' +
         'Return only the answer text, no extra commentary.'
     },
@@ -31,69 +33,105 @@ const Store = (function () {
     tts: { source: 'auto' } // 语音来源（Chrome 版仅 speechSynthesis）
   };
 
+  const copy = value => JSON.parse(JSON.stringify(value));
+  function parseJSON(text) {
+    return JSON.parse(text, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
+  }
+  function mergeSettings(current, patch) {
+    if (patch != null && (typeof patch !== 'object' || Array.isArray(patch))) throw new Error('设置必须是对象');
+    ['ai', 'grammar', 'autoBackup', 'profile', 'tts', 'appearance'].forEach(key => { if (patch && patch[key] != null && (typeof patch[key] !== 'object' || Array.isArray(patch[key]))) throw new Error('设置字段 ' + key + ' 必须是对象'); });
+    const result = Object.assign({}, copy(DEFAULT_SETTINGS), current || {}, patch || {});
+    ['ai', 'grammar', 'autoBackup', 'profile', 'tts', 'appearance'].forEach(key => {
+      result[key] = Object.assign({}, DEFAULT_SETTINGS[key] || {}, (current || {})[key] || {}, (patch || {})[key] || {});
+    });
+    result.rate = Math.max(.5, Math.min(2, Number(result.rate) || .95));
+    result.profile.targetBand = Math.max(5, Math.min(9, Number(result.profile.targetBand) || 7.5));
+    result.autoBackup.intervalMin = Math.max(1, Math.min(120, Number(result.autoBackup.intervalMin) || 5));
+    return result;
+  }
+  function normalizeQuestion(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.title !== 'string' || ![1, 2, 3].includes(Number(raw.part)))
+      throw new Error('题目格式不正确：每道题须有 title 文本和 Part 1 / 2 / 3');
+    const q = Object.assign({}, raw);
+    q.id = q.id == null || q.id === '' ? uid() : String(q.id);
+    q.part = Number(q.part);
+    q.title = q.title.trim();
+    if (!q.title) throw new Error('题目内容不能为空');
+    q.tags = Array.isArray(q.tags) ? q.tags.filter(v => typeof v === 'string') : [];
+    q.theme = typeof q.theme === 'string' ? q.theme : typeof q.category === 'string' ? q.category : '';
+    ['topic', 'freshness', 'language'].forEach(k => { q[k] = typeof q[k] === 'string' ? q[k] : ''; });
+    if (q.p2Id != null) q.p2Id = String(q.p2Id);
+    return q;
+  }
+  function normalizeState(raw) {
+    if (!raw || !Array.isArray(raw.questions)) throw new Error('文件缺少 questions 题库数组');
+    const data = Object.assign({ version: 2, answers: [], notes: [], users: [] }, raw);
+    data.settings = mergeSettings(null, data.settings);
+    data.questions = data.questions.map(normalizeQuestion);
+    if (!Array.isArray(data.answers) || !Array.isArray(data.notes) || !Array.isArray(data.users)) throw new Error('答案、笔记和用户必须是数组');
+    data.users = data.users.filter(u => u && typeof u.code === 'string' && u.code).map(u => Object.assign({}, u, { name: String(u.name || u.code), pwdHash: String(u.pwdHash || '') }));
+    if (!data.users.length) data.users.push({ code: 'default', name: '默认用户', pwdHash: '', createdAt: Date.now() });
+    const defaultCode = data.users[0].code;
+    data.questions.forEach(q => {
+      if ((q.answer || (q.keywords || []).length || q.note) && !data.answers.some(a => a.questionId === q.id && (a.userCode || defaultCode) === defaultCode))
+        data.answers.push({ questionId: q.id, userCode: defaultCode, answer: q.answer || '', keywords: q.keywords || [], aiGenerated: !!q.aiGenerated, materials: q.materials, progress: q.progress });
+      if (q.note && !data.notes.some(n => n.questionId === q.id && (n.userCode || defaultCode) === defaultCode))
+        data.notes.push({ questionId: q.id, userCode: defaultCode, note: String(q.note) });
+      delete q.answer; delete q.keywords; delete q.aiGenerated; delete q.note; delete q.category;
+    });
+    const ensureUser = code => { if (!data.users.some(u => u.code === code)) data.users.push({ code, name: code, pwdHash: '', createdAt: Date.now() }); };
+    data.answers = data.answers.map(a => {
+      if (!a || a.questionId == null || (a.answer != null && typeof a.answer !== 'string') || (a.keywords != null && !Array.isArray(a.keywords))) throw new Error('答案记录格式不正确');
+      const userCode = String(a.userCode || defaultCode); ensureUser(userCode);
+      return Object.assign({}, a, { questionId: String(a.questionId), userCode, answer: a.answer || '', keywords: (a.keywords || []).filter(k => typeof k === 'string' && k.trim()), materials: normalizeMaterials(a.materials), progress: normalizeProgress(a.progress) });
+    });
+    data.notes = data.notes.map(n => {
+      if (!n || n.questionId == null || (n.note != null && typeof n.note !== 'string')) throw new Error('笔记记录格式不正确');
+      const userCode = String(n.userCode || defaultCode); ensureUser(userCode);
+      return Object.assign({}, n, { questionId: String(n.questionId), userCode, note: n.note || '' });
+    });
+    data.currentUser = data.users.some(u => u.code === data.currentUser) ? data.currentUser : defaultCode;
+    return data;
+  }
+  let storageError = '';
+  let loadBlocked = false;
   let state = load();
-
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const p = JSON.parse(raw);
-        p.settings = Object.assign({}, DEFAULT_SETTINGS, p.settings || {});
-        p.settings.ai = Object.assign({}, DEFAULT_SETTINGS.ai, p.settings.ai || {});
-        p.settings.grammar = Object.assign({}, DEFAULT_SETTINGS.grammar, p.settings.grammar || {});
-        if (!p.settings.folderMode) p.settings.folderMode = DEFAULT_SETTINGS.folderMode;
-        p.settings.autoBackup = Object.assign({}, DEFAULT_SETTINGS.autoBackup, p.settings.autoBackup || {});
-        p.settings.profile = Object.assign({}, DEFAULT_SETTINGS.profile, p.settings.profile || {});
-        p.settings.tts = Object.assign({}, DEFAULT_SETTINGS.tts, p.settings.tts || {});
-        p.questions = p.questions || [];
-        // 迁移：旧 category -> theme；题目上直接挂载的 answer/keywords -> 独立 answers（默认用户）
-        p.answers = p.answers || [];
-        p.notes = p.notes || [];
-        p.questions.forEach(q => {
-          if (q.category && !q.theme) q.theme = q.category;
-          delete q.category;
-          if ((q.answer && q.answer.trim()) || (q.keywords && q.keywords.length)) {
-            const code = (p.users && p.users[0] && p.users[0].code) || 'default';
-            if (!p.answers.some(a => a.questionId === q.id && a.userCode === code)) {
-              p.answers.push({
-                questionId: q.id, userCode: code,
-                answer: q.answer || '', keywords: q.keywords || [],
-                aiGenerated: !!q.aiGenerated, updatedAt: q.updatedAt || Date.now()
-              });
-            }
-            delete q.answer; delete q.keywords; delete q.aiGenerated;
-          }
-        });
-        // 初始化用户体系（答案隔离）
-        if (!Array.isArray(p.users) || !p.users.length) {
-          p.users = [{ code: 'default', name: '默认用户', pwdHash: '', createdAt: Date.now() }];
-        }
-        p.users.forEach(u => { if (u.pwdHash == null) u.pwdHash = ''; });
-        if (!p.currentUser || !p.users.some(u => u.code === p.currentUser)) p.currentUser = p.users[0].code;
-        return p;
-      }
-    } catch (e) { console.warn('[Store] load failed', e); }
-    return {
-      version: 2,
-      questions: [],
-      settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-      users: [{ code: 'default', name: '默认用户', pwdHash: '', createdAt: Date.now() }],
-      currentUser: 'default',
-      answers: [],
-      notes: []
-    };
+      if (raw) return normalizeState(parseJSON(raw));
+    } catch (e) { storageError = '本地数据读取失败，原始数据已保留。请先导出恢复文件，再导入有效备份。'; loadBlocked = true; console.error('[Store] load failed', e); }
+    return normalizeState({ version: 2, questions: [] });
   }
-
+  function persist(next) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); storageError = ''; }
+    catch (e) {
+      storageError = '保存失败：本地空间不足或存储不可用。请立即导出数据备份。';
+      window.dispatchEvent(new CustomEvent('corpus-storage-error', { detail: storageError }));
+      throw new Error(storageError);
+    }
+  }
   function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-    catch (e) { console.error('[Store] save failed', e); alert('保存失败：' + e.message); }
+    if (loadBlocked) throw new Error(storageError);
+    persist(state);
   }
+  function commit(next) { persist(next); state = next; loadBlocked = false; }
 
   function uid() { return 'q_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
   /* ---- 题库 CRUD ---- */
   function getQuestions() { return state.questions; }
-  function getQuestion(id) { return state.questions.find(q => q.id === id) || null; }
+  let lookupCache = {};
+  function indexRows(key, identity) {
+    const rows = state[key];
+    let cache = lookupCache[key];
+    if (!cache || cache.rows !== rows || cache.length !== rows.length) {
+      cache = { rows, length: rows.length, index: new Map(rows.map(row => [identity(row), row])) };
+      lookupCache[key] = cache;
+    }
+    return cache.index;
+  }
+  function getQuestion(id) { return indexRows('questions', q => q.id).get(id) || null; }
 
   // question 结构（题库为共享数据，不随用户隔离）:
   // { id, language, part:1|2|3, title, freshness:'', theme:'', topic:'', tags:[],
@@ -130,7 +168,8 @@ const Store = (function () {
     // 删除 P2 时级联删除其 P3；收集所有被删题目 id，用于清理关联的答案/笔记
     const removed = new Set([id]);
     state.questions.forEach(q => { if (q.p2Id === id) removed.add(q.id); });
-    state.questions = state.questions.filter(q => q.id !== id && q.p2Id !== id);
+    state.questions = state.questions.filter(q => !removed.has(q.id));
+    state.questions.forEach(q => { if (Array.isArray(q.p3Ids)) q.p3Ids = q.p3Ids.filter(id => !removed.has(id)); });
     // 级联删除这些题在所有用户下的答案与笔记（答案/笔记按 questionId 关联，删除题目须一并清理）
     state.answers = (state.answers || []).filter(a => !removed.has(a.questionId));
     state.notes = (state.notes || []).filter(n => !removed.has(n.questionId));
@@ -142,74 +181,32 @@ const Store = (function () {
   /* ---- 设置 ---- */
   function getSettings() { return state.settings; }
   function updateSettings(patch) {
-    Object.assign(state.settings, patch);
+    state.settings = mergeSettings(state.settings, patch);
     save();
   }
 
   /* ---- 导入 / 导出 ---- */
   function exportAll() { return JSON.stringify(state, null, 2); }
-  function importAll(json) {
-    const data = JSON.parse(json);
-    if (!data || !Array.isArray(data.questions)) throw new Error('文件格式不正确');
-    state.questions = data.questions;
-    if (data.settings) {
-      state.settings = Object.assign(state.settings, data.settings);
-      state.settings.ai = Object.assign(DEFAULT_SETTINGS.ai, data.settings.ai || {});
-    }
-    save();
-  }
-
-  // 导入「外部共享题库」（ielts-question-bank 格式）：增量合并、幂等去重、构建 P2-P3 关联。
-  // 注意：保持我们自己的 theme 分类体系，导入时 bank 的版块标签（Part 1 / Part 2 & 3）不写入 theme；
-  // 仅用 part + topic 筛选。freshness 通过 freshnessMap 归一化为我们的标签。
-  function importQuestionBank(data) {
-    if (!data || data.app !== 'ielts-question-bank' || !Array.isArray(data.questions)) throw new Error('题库文件格式不正确（应为 ielts-question-bank 格式）');
-    const existingKeys = new Map((state.questions || []).filter(q => q.sourceKey).map(q => [q.sourceKey, q.id]));
-    const existingIds = new Set((state.questions || []).map(q => q.id));
-    const idMap = new Map();
-    let skipped = 0;
-    data.questions.forEach((raw, index) => {
-      if (!raw || typeof raw !== 'object') throw new Error('题库第 ' + (index + 1) + ' 项格式不正确');
-      const sourceKey = String(raw.sourceKey || '').trim().slice(0, 240);
-      if (!sourceKey) throw new Error('题库第 ' + (index + 1) + ' 项缺少来源标识');
-      if (existingKeys.has(sourceKey)) { idMap.set(String(raw.id), existingKeys.get(sourceKey)); skipped++; return; }
-      let id = /^[\w-]{1,80}$/.test(String(raw.id || '')) && !existingIds.has(String(raw.id)) ? String(raw.id) : uid();
-      while (existingIds.has(id)) id = uid();
-      existingIds.add(id); idMap.set(String(raw.id), id);
-    });
-    const additions = [];
-    const freshnessMap = { '万年老题': '必考话题', '当季新题': '本季新题', '上季保留题': '保留话题', '老题沿用': '保留话题' };
-    data.questions.forEach((raw, index) => {
-      const sourceKey = String(raw.sourceKey || '').trim().slice(0, 240);
-      if (existingKeys.has(sourceKey)) return;
-      const title = String(raw.title || '').trim().slice(0, 12000);
-      const part = Number(raw.part);
-      if (!title || ![1, 2, 3].includes(part)) throw new Error('题库第 ' + (index + 1) + ' 项内容不完整');
-      const parent = raw.p2Id ? idMap.get(String(raw.p2Id)) : null;
-      if (part === 3 && raw.p2Id && !parent) throw new Error('题库中的 Part 3 缺少父题');
-      const freshness = freshnessMap[String(raw.freshness || '').trim()] || String(raw.freshness || '').trim().slice(0, 40);
-      additions.push({
-        id: idMap.get(String(raw.id)),
-        language: 'en',
-        part,
-        title,
-        freshness,
-        theme: '',                 // 保持我们的分类体系，不注入版块标签
-        topic: String(raw.topic || '').trim().slice(0, 200),
-        tags: Array.isArray(raw.tags) ? raw.tags.map(t => String(t).trim()).filter(Boolean).slice(0, 30) : [],
-        p2Id: part === 3 ? (parent || null) : null,
-        sourceKey,
-        createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
-        updatedAt: Date.now()
+  function mergeImported(incoming, includeSettings) {
+    const next = copy(state);
+    ['questions', 'users', 'answers', 'notes'].forEach(key => {
+      const rows = incoming[key] || [];
+      const identity = row => key === 'questions' ? row.id : key === 'users' ? row.code : row.userCode + '\u0000' + row.questionId;
+      const index = new Map(next[key].map(row => [identity(row), row]));
+      rows.forEach(row => {
+        const old = index.get(identity(row));
+        if (old) Object.assign(old, row); else { next[key].push(row); index.set(identity(row), row); }
       });
     });
-    state.questions = state.questions || [];
-    state.questions.push.apply(state.questions, additions);
-    save();
-    return {
-      added: additions.length, skipped,
-      parts: additions.reduce((acc, q) => { acc[q.part] = (acc[q.part] || 0) + 1; return acc; }, { 1: 0, 2: 0, 3: 0 })
-    };
+    if (includeSettings) next.settings = mergeSettings(next.settings, incoming.settings);
+    if (incoming.currentUser && next.users.some(u => u.code === incoming.currentUser)) next.currentUser = incoming.currentUser;
+    return next;
+  }
+  function importAll(json) {
+    const data = parseJSON(json);
+    const incoming = normalizeState(data);
+    incoming.settings = data.settings || {};
+    commit(mergeImported(incoming, !!data.settings));
   }
 
   /* ---- 用户体系（答案按用户隔离，题库/设置不隔离） ---- */
@@ -241,7 +238,7 @@ const Store = (function () {
   /* ---- 答案（按 questionId + userCode 隔离；其余数据不隔离） ---- */
   function getAnswer(questionId, userCode) {
     userCode = userCode || state.currentUser;
-    return (state.answers || []).find(a => a.questionId === questionId && a.userCode === userCode) || null;
+    return indexRows('answers', a => a.userCode + '\u0000' + a.questionId).get(userCode + '\u0000' + questionId) || null;
   }
   function emptyMaterials() { return { position: '', experience: '', details: '', vocabulary: '' }; }
   function normalizeMaterials(raw) {
@@ -295,7 +292,7 @@ const Store = (function () {
   /* ---- 笔记（按 questionId + userCode 隔离；逻辑同答案，但非答案，可在学习模式编辑，不发音） ---- */
   function getNote(questionId, userCode) {
     userCode = userCode || state.currentUser;
-    return (state.notes || []).find(n => n.questionId === questionId && n.userCode === userCode) || null;
+    return indexRows('notes', n => n.userCode + '\u0000' + n.questionId).get(userCode + '\u0000' + questionId) || null;
   }
   function saveNote(questionId, patch, userCode) {
     userCode = userCode || state.currentUser;
@@ -306,7 +303,7 @@ const Store = (function () {
     save(); return n;
   }
 
-  /* ---- 导入 / 导出（支持按范围导出、密码加密答案、用户隔离） ---- */
+  /* ---- 导入 / 导出（支持按范围导出、整包密码加密、用户隔离；兼容旧版答案加密） ---- */
   function stripAnswerFields(q) {
     const { answer, keywords, aiGenerated, category, ...rest } = q;
     if (category && !rest.theme) rest.theme = category;
@@ -330,83 +327,95 @@ const Store = (function () {
       const qids = new Set();
       myAnswers.forEach(a => qids.add(a.questionId));
       myNotes.forEach(n => qids.add(n.questionId));
+      const answerMap = new Map(myAnswers.map(a => [a.questionId, a]));
+      const noteMap = new Map(myNotes.map(n => [n.questionId, n]));
       const items = Array.from(qids).map(qid => {
-        const a = myAnswers.find(x => x.questionId === qid) || {};
-        const n = myNotes.find(x => x.questionId === qid) || {};
+        const a = answerMap.get(qid) || {};
+        const n = noteMap.get(qid) || {};
         return { questionId: qid, userCode: code, answer: a.answer || '', keywords: a.keywords || [], aiGenerated: !!a.aiGenerated, materials: normalizeMaterials(a.materials), progress: normalizeProgress(a.progress), note: n.note || '' };
       });
       payload.userCode = code;
-      if (opts.password) {
-        if (!Crypto.available()) throw new Error('当前环境不支持加密（请通过 localhost/https 访问，或不设置密码）');
-        const pwdHash = await Crypto.sha256Hex(opts.password);
-        const enc = await Crypto.encryptJSON(items, opts.password);
-        payload.answers = { encrypted: true, pwdHash: pwdHash, salt: enc.salt, iv: enc.iv, data: enc.data };
-      } else {
-        payload.answers = { encrypted: false, items: items };
-      }
+      payload.users = getUsers().filter(u => u.code === code).map(u => ({ code: u.code, name: u.name, createdAt: u.createdAt }));
+      payload.answers = { encrypted: false, items };
+    }
+    if (opts.password) {
+      if (!Crypto.available()) throw new Error('当前环境不支持加密（请通过 localhost/https 访问，或不设置密码）');
+      const encrypted = await Crypto.encryptJSON(payload, opts.password);
+      return JSON.stringify({ app: 'ielts-speaking-corpus', version: 3, encrypted: true, encryption: 'AES-GCM-PBKDF2-SHA256', salt: encrypted.salt, iv: encrypted.iv, data: encrypted.data }, null, 2);
     }
     return JSON.stringify(payload, null, 2);
   }
+  function importOptions(data) {
+    return Object.assign({ questions: Array.isArray(data.questions), settings: !!data.settings, answers: !!data.answers }, data.exportOptions || {});
+  }
   function peekImport(jsonText) {
-    const data = JSON.parse(jsonText);
-    if (!data || data.app !== 'ielts-speaking-corpus') {
-      if (data && Array.isArray(data.questions)) return { format: 'v1', options: { questions: true, settings: true }, encrypted: false, userCode: null };
+    const data = parseJSON(jsonText);
+    if (!data || typeof data !== 'object') throw new Error('文件格式不正确');
+    if (data.app !== 'ielts-speaking-corpus') {
+      if (Array.isArray(data.questions)) return { format: 'v1', options: { questions: true, settings: !!data.settings, answers: true }, encrypted: false, userCode: data.currentUser || null };
       throw new Error('文件格式不正确或不是本系统的备份');
     }
-    const a = data.answers;
-    const encrypted = !!(a && a.encrypted);
-    const userCode = (a && a.items && a.items[0] && a.items[0].userCode) || data.userCode || null;
-    return { format: 'v2', options: data.exportOptions || {}, encrypted, userCode };
+    if (data.version === 3 && data.encrypted === true) {
+      if (typeof data.salt !== 'string' || typeof data.iv !== 'string' || typeof data.data !== 'string') throw new Error('加密备份格式不正确');
+      return { format: 'v3', options: {}, encrypted: true, userCode: null };
+    }
+    if (data.version > 2) throw new Error('此备份来自更新版本，请先更新应用');
+    return { format: 'v2', options: importOptions(data), encrypted: !!(data.answers && data.answers.encrypted), userCode: data.userCode || (data.answers && data.answers.items && data.answers.items[0] && data.answers.items[0].userCode) || null };
   }
   async function applyImport(jsonText, password) {
-    const data = JSON.parse(jsonText);
-    if (!data || data.app !== 'ielts-speaking-corpus') { importAll(jsonText); return { format: 'v1' }; }
-    const opt = data.exportOptions || {};
-    if (opt.questions && Array.isArray(data.questions)) {
-      data.questions.forEach(qq => {
-        const clean = stripAnswerFields(qq);
-        const ex = (state.questions || []).find(q => q.id === clean.id);
-        if (ex) Object.assign(ex, clean, { updatedAt: Date.now() });
-        else { clean.createdAt = clean.createdAt || Date.now(); clean.updatedAt = Date.now(); state.questions.push(clean); }
-      });
+    const info = peekImport(jsonText);
+    if (info.format === 'v3') {
+      if (!password) throw new Error('该备份已加密，请输入密码');
+      const envelope = parseJSON(jsonText);
+      let payload;
+      try { payload = await Crypto.decryptJSON(envelope, password); } catch (_) { throw new Error('密码错误或备份已损坏'); }
+      if (!payload || payload.app !== 'ielts-speaking-corpus' || payload.version !== 2) throw new Error('解密后的备份格式不正确');
+      return applyImport(JSON.stringify(payload));
     }
-    if (opt.settings && data.settings) {
-      state.settings = Object.assign(state.settings, data.settings);
-      state.settings.ai = Object.assign(DEFAULT_SETTINGS.ai, data.settings.ai || {});
-      state.settings.grammar = Object.assign(DEFAULT_SETTINGS.grammar, data.settings.grammar || {});
-    }
+    if (info.format === 'v1') { importAll(jsonText); return { format: 'v1' }; }
+    const data = parseJSON(jsonText), opt = info.options;
+    // Validate and decrypt the entire payload before touching live state or storage.
+    let items = [];
     if (opt.answers && data.answers) {
       const a = data.answers;
-      let items;
       if (a.encrypted) {
         if (!password) throw new Error('该备份已加密，请输入密码');
         if (!Crypto.available()) throw new Error('当前环境不支持解密（请通过 localhost/https 访问）');
-        const hash = await Crypto.sha256Hex(password);
-        if (hash !== a.pwdHash) throw new Error('密码错误');
-        items = await Crypto.decryptJSON({ salt: a.salt, iv: a.iv, data: a.data }, password);
-      } else {
-        items = a.items || [];
-      }
-      items.forEach(it => {
-        const code = it.userCode || 'default';
-        if (!(state.users || []).some(u => u.code === code)) state.users.push({ code, name: code, pwdHash: '', createdAt: Date.now() });
-        saveAnswer(it.questionId, { answer: it.answer || '', keywords: it.keywords || [], aiGenerated: !!it.aiGenerated, materials: it.materials, progress: it.progress }, code);
-        saveNote(it.questionId, { note: it.note || '' }, code);
-      });
-      if (data.userCode && (state.users || []).some(u => u.code === data.userCode)) state.currentUser = data.userCode;
+        if (a.pwdHash && await Crypto.sha256Hex(password) !== a.pwdHash) throw new Error('密码错误');
+        try { items = await Crypto.decryptJSON({ salt: a.salt, iv: a.iv, data: a.data }, password); }
+        catch (_) { throw new Error('密码错误或备份已损坏'); }
+      } else items = a.items == null ? [] : a.items;
+      if (!Array.isArray(items)) throw new Error('备份中的答案必须是数组');
     }
-    save();
-    return { format: 'v2' };
+    if (opt.questions && !Array.isArray(data.questions)) throw new Error('备份中的题库必须是数组');
+    const incoming = normalizeState({
+      version: 2, questions: opt.questions ? data.questions : [],
+      settings: opt.settings ? data.settings : {}, users: Array.isArray(data.users) ? data.users : [],
+      currentUser: data.userCode,
+      answers: items.map(it => {
+        if (!it || typeof it !== 'object') throw new Error('答案记录格式不正确');
+        return Object.assign({}, it, { userCode: it.userCode || data.userCode || 'default' });
+      }),
+      notes: items.filter(it => Object.prototype.hasOwnProperty.call(it, 'note')).map(it => ({ questionId: it.questionId, userCode: it.userCode || data.userCode || 'default', note: it.note }))
+    });
+    incoming.settings = opt.settings ? data.settings || {} : {};
+    const providedUsers = Array.isArray(data.users) ? data.users : [];
+    incoming.users = incoming.users.map(u => providedUsers.some(known => known.code === u.code) ? u : getUser(u.code) || u);
+    if (!data.userCode) incoming.currentUser = state.currentUser;
+    commit(mergeImported(incoming, !!opt.settings));
+    return { format: 'v2', questions: incoming.questions.length, answers: incoming.answers.length };
   }
 
   return {
     get state() { return state; },
+    getStorageError: () => storageError,
+    exportRecovery: () => loadBlocked ? localStorage.getItem(STORAGE_KEY) || exportAll() : exportAll(),
     save, getQuestions, getQuestion, addQuestion, updateQuestion,
     deleteQuestion, getP3Of, getSettings, updateSettings,
     getUsers, getCurrentUser, getUser, setCurrentUser, addUser, deleteUser,
     getAnswer, saveAnswer, deleteAnswersForQuestion, recordPractice, resetPracticeCount,
     getNote, saveNote,
-    exportData, peekImport, applyImport, exportAll, importAll, importQuestionBank, uid
+    exportData, peekImport, applyImport, exportAll, importAll, uid
   };
 })();
 
@@ -545,9 +554,9 @@ const AI = (function () {
   async function generateAnswer(question, context, materials) {
     const st = Store.getSettings();
     const s = st.ai;
-    const base = s.presetPrompt || 'You are an IELTS speaking coach.';
     const targetBand = (st.profile && st.profile.targetBand) || 7.5;
-    const sys = base + '\n\nYou are an expert IELTS speaking coach. Help the student turn their own real ideas into a natural answer. Keep the answer personal, coherent and easy to speak. Do not invent specific personal facts that the student did not provide. Aim for an IELTS Band ' + targetBand + ' level answer.';
+    const sys = (s.presetPrompt || '').replace(/\{targetBand\}/g, '' + targetBand) ||
+      'You are an expert IELTS speaking examiner and coach. Given an IELTS speaking question, provide a natural, fluent sample answer that would score Band ' + targetBand + '. Return only the answer text, no extra commentary.';
     let user = 'Question (IELTS Speaking Part ' + question.part + '):\n' + question.title + '\n';
     if (context && context.trim()) user += '\nMy draft / notes:\n' + context + '\n';
     const mat = materialText(materials);
@@ -558,8 +567,10 @@ const AI = (function () {
 
   // 微调：基于已有答案提出修改要求
   async function refineAnswer(question, currentAnswer, instruction) {
-    const s = Store.getSettings().ai;
-    const sys = s.presetPrompt || 'You are an IELTS speaking coach.';
+    const st = Store.getSettings();
+    const targetBand = (st.profile && st.profile.targetBand) || 7.5;
+    const sys = (st.ai.presetPrompt || '').replace(/\{targetBand\}/g, '' + targetBand) ||
+      'You are an expert IELTS speaking coach. Given an IELTS speaking question, provide a revised answer that would score Band ' + targetBand + '. Return the revised answer only.';
     const user =
       'Question (Part ' + question.part + '): ' + question.title + '\n' +
       'Current answer:\n' + currentAnswer + '\n\n' +

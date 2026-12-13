@@ -16,6 +16,7 @@ const UI = (function () {
     prepareMode: 'reading',   // reading | edit
     learnReveal: 'cover',     // cover | keyword | all
     materialCollapsed: true, // 准备页「个性化素材」板块是否折叠（仅留顶栏）
+    noteEditingKey: null,
     recording: false,        // 学习模式录音状态
     selectMode: false,        // 题库批量选择模式
     selected: {},             // 批量选择：id -> true
@@ -30,10 +31,11 @@ const UI = (function () {
     aiChat: [],
     aiBusy: false,
     grammar: null,
-    topicCollapsed: {}      // 题库按 topic 分组的折叠状态：topic名 -> true 表示收起
+    topicCollapsed: Object.create(null)      // 题库按 topic 分组的折叠状态：topic名 -> true 表示收起
   };
   // 学习模式录音（不持久化）
-  let mediaRecorder = null, recChunks = [], recBlobUrl = null, recStartTs = 0, recTimer = null;
+  let mediaRecorder = null, micStream = null, recPending = false, recGeneration = 0, recBlobUrl = null, recStartTs = 0, recTimer = null;
+  let recBlob = null, recMp3Url = null, recEncoding = false;
   // 动态视觉效果所需状态
   let lastViewKey = '', revealObserver = null, seenCardIds = new Set(), lastSummaryKey = '';
 
@@ -62,6 +64,7 @@ const UI = (function () {
   function toast(msg) {
     const t = document.createElement('div');
     t.className = 'toast';
+    t.setAttribute('role', 'status');
     t.textContent = msg;
     document.body.appendChild(t);
     setTimeout(() => t.classList.add('show'), 10);
@@ -71,9 +74,9 @@ const UI = (function () {
   function updateAnsWc(q) {
     const ta = $('#ansInput'), el = $('#ansWc');
     if (!ta || !el) return;
-    const t = ta.value;
+    const t = markdownText(ta.value);
     const words = t.trim() ? t.trim().split(/\s+/).length : 0;
-    const chars = t.length;
+    const chars = ta.value.length;
     let extra = '';
     if (q.part === 2 && words > 0) {
       const secs = Math.round(words / 130 * 60);
@@ -93,14 +96,11 @@ const UI = (function () {
   function noteSection(q) {
     const n = Store.getNote(q.id);
     const note = n ? n.note : '';
+    const editing = s.noteEditingKey === currentViewKey();
     return '<div class="note-block">' +
-      '<div class="sub">📝 我的笔记 <span class="muted">（仅自己可见，可随时编辑，不发音）</span></div>' +
-      '<textarea id="noteInput" class="note-area" rows="5" spellcheck="true" lang="en" placeholder="记点东西：答题思路、生词、易错点、临场提醒…">' + esc(note || '') + '</textarea>' +
-      '<div class="tool-row">' +
-        '<button type="button" class="sm primary" data-act="saveNote">💾 保存笔记</button>' +
-        '<span class="muted" id="noteSaved"></span>' +
-      '</div>' +
-    '</div>';
+      '<div class="note-heading"><b>📝 我的笔记</b><button class="ghost sm" data-note-edit>' + (editing ? '保存' : '编辑') + '</button></div>' +
+      (editing ? '<textarea id="noteInput" class="note-area" rows="6" placeholder="用 Markdown 记录思路、表达与复盘…">' + esc(note) + '</textarea>' + markdownPreview('noteInput', note) + '<span id="noteSaved" class="muted sm">自动保存已开启</span>'
+        : '<div class="markdown-body note-reading">' + (note.trim() ? markdownHtml(note) : '<p class="muted">还没有笔记，点击编辑开始记录。</p>') + '</div>') + '</div>';
   }
 
   // 个人素材区块（4 个输入框 + 自动保存 + 目标分数提示）；AI 据素材共创时作为"不可违背的事实"
@@ -145,7 +145,7 @@ const UI = (function () {
   function practiceRow(q) {
     const p = ansOf(q).progress || { level: 0, practiceCount: 0 };
     return '<div class="self-assess">' +
-      '<div><b>这次练得怎么样？</b><span>根据真实感受记录，系统会优先安排薄弱题。</span></div>' +
+      '<div><b>这次练得怎么样？</b><span>记录掌握程度，回题库可按进度筛选复习。</span></div>' +
       '<button type="button" class="sm ' + (p.level === 1 ? 'danger' : '') + '" data-practice="1">还不熟</button>' +
       '<button type="button" class="sm ' + (p.level === 2 ? 'primary' : '') + '" data-practice="2">基本会</button>' +
       '<button type="button" class="sm success ' + (p.level === 3 ? 'on' : '') + '" data-practice="3">已掌握</button>' +
@@ -179,30 +179,35 @@ const UI = (function () {
             '</select>' +
             '<button id="addUserBtn" class="ghost sm" title="新增用户（隔离答案）">＋</button>' +
           '</span>' +
+          '<label class="theme-quick"><span class="sr-only">界面主题</span><select id="themeQuick" aria-label="界面主题">' + Themes.list().map(theme => '<option value="' + theme.id + '"' + ((st.appearance || {}).theme === theme.id ? ' selected' : '') + '>' + esc(theme.name) + '</option>').join('') + '</select></label>' +
+          '<button id="helpBtn" class="ghost help-icon" aria-label="使用说明" title="使用说明"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Zm0 0v15"/><path d="M5 8h4M5 12h4M15 8h4M15 12h4"/></svg></button>' +
           '<button id="accentBtn" class="ghost" title="切换英音/美音">' + accentLabel + '</button>' +
-          '<button id="quitBtn" class="ghost quit-btn"' + (_quitAvailable ? '' : ' style="display:none"') + ' title="退出程序（仅独立程序版提供）">🚪 退出</button>' +
         '</div>' +
-      '</header>' + inner;
-  }
-
-  // 退出程序：仅当运行在「方案1 独立启动器」下（其服务暴露 /__quit__ 接口）才显示按钮
-  let _quitAvailable = false;
-  let _quitProbed = false;
-  function probeQuit() {
-    if (_quitProbed) return;
-    _quitProbed = true;
-    fetch('/__quit__', { method: 'HEAD' })
-      .then(r => {
-        if (r.ok) {
-          _quitAvailable = true;
-          const b = document.getElementById('quitBtn');
-          if (b) b.style.display = '';   // 立即显示，无需等待下次渲染
-        }
-      })
-      .catch(() => {});
+      '</header>' + (Store.getStorageError() ? '<div class="storage-alert" role="alert">' + esc(Store.getStorageError()) + ' <button id="recoverStorage" class="sm">导出恢复文件</button></div>' : '') + inner;
   }
 
   function bindCommon() {
+    const help = $('#helpBtn'); if (help) help.addEventListener('click', openHelp);
+    const noteEdit = $('[data-note-edit]'); if (noteEdit) noteEdit.addEventListener('click', () => {
+      const input = $('#noteInput');
+      if (input) {
+        try { Store.saveNote(s.selectedId, { note: input.value }); s.noteEditingKey = null; }
+        catch (e) { toast('笔记未保存：' + e.message); return; }
+      }
+      else s.noteEditingKey = currentViewKey();
+      render();
+      if ($('#noteInput')) $('#noteInput').focus();
+    });
+    const quick = $('#themeQuick');
+    if (quick) quick.addEventListener('change', () => { Store.updateSettings({ appearance: { theme: quick.value } }); Themes.sync(); render(); });
+    $all('[data-theme-choice]').forEach(button => button.addEventListener('click', () => {
+      Store.updateSettings({ appearance: { theme: button.getAttribute('data-theme-choice') } }); render();
+    }));
+    const quiet = $('#quietMotion');
+    if (quiet) quiet.addEventListener('change', () => { Store.updateSettings({ appearance: { reducedMotion: quiet.checked } }); render(); });
+    const recover = $('#recoverStorage');
+    if (recover) recover.addEventListener('click', () => downloadJSON(Store.exportRecovery(), 'ielts-recovery.json'));
+
     $all('[data-nav]').forEach(b => b.addEventListener('click', () => { TTS.stop(); go(b.getAttribute('data-nav')); }));
     const ab = $('#accentBtn');
     if (ab) ab.addEventListener('click', () => {
@@ -215,15 +220,6 @@ const UI = (function () {
     if (us) us.addEventListener('change', () => { Store.setCurrentUser(us.value); toast('已切换到用户：' + (Store.getUser(us.value) || {}).name); render(); });
     const aub = $('#addUserBtn');
     if (aub) aub.addEventListener('click', () => promptAddUser());
-    // 退出程序（按钮默认隐藏，仅当方案1 独立启动器暴露 /__quit__ 时由 probeQuit 显示）
-    probeQuit();
-    const qb = $('#quitBtn');
-    if (qb) qb.addEventListener('click', () => {
-      // 用页面跳转触发 GET /__quit__，确保请求一定发出（比 fire-and-forget fetch 更稳），
-      // 服务器会回送「已退出」页并在独立线程里关闭自身。
-      try { window.location.assign('/__quit__'); } catch (e) {}
-      fetch('/__quit__').catch(() => {});
-    });
     // TTS 按钮统一绑定：点击同一文本可打断（停止），点击不同文本则切换朗读
     $all('.tts').forEach(b => b.addEventListener('click', () => {
       const i = parseInt(b.getAttribute('data-tts'), 10);
@@ -233,32 +229,51 @@ const UI = (function () {
     }));
   }
 
+  // Scroll positions live for this session; each user, page and question has its own position.
+  const scrollPositions = new Map();
+  function currentViewKey() {
+    const id = s.view === 'prepare' || s.view === 'learn' ? s.selectedId
+      : s.view === 'random' ? s.randomId : s.view === 'import' ? s.editId : '';
+    return Store.getCurrentUser() + ':' + s.view + ':' + (id || '');
+  }
+
   /* ------------------------------ 渲染入口 ------------------------------ */
   function render() {
+    Themes.sync();
     const app = document.getElementById('app');
-    const viewKey = s.view + ':' + (s.selectedId || '') + ':' + (s.editId || '');
+    if (lastViewKey) scrollPositions.set(lastViewKey, window.scrollY);
+    const viewKey = currentViewKey();
+    const scrollY = scrollPositions.get(viewKey) || 0;
     const viewChanged = viewKey !== lastViewKey;
+    if (viewChanged && lastViewKey) {
+      TTS.stop(); stopRecIfActive(); s.noteEditingKey = null;
+      s.aiState = 'idle'; s.aiResult = ''; s.aiChat = []; s.aiBusy = false;
+      aiGeneration++;
+    }
     s._tts = [];
     let inner = '';
     if (s.view === 'library') inner = viewLibrary();
     else if (s.view === 'import') inner = viewImport();
     else if (s.view === 'prepare') inner = viewPrepare();
     else if (s.view === 'learn') inner = viewLearn();
+    else if (s.view === 'random') inner = viewRandom();
     else if (s.view === 'settings') inner = viewSettings();
     app.innerHTML = shell(inner);
     document.body.setAttribute('data-view', s.view);
-    if (viewChanged) window.scrollTo(0, 0);
     const view = $('.view', app);
     if (viewChanged && view) view.classList.add('view-enter');
     bindCommon();
+    bindMarkdownEditors();
     if (bind[s.view]) bind[s.view]();
     applyDynamicEffects(viewChanged);
     lastViewKey = viewKey;
+    window.scrollTo({ top: scrollY, left: 0, behavior: 'instant' });
+    document.body.classList.toggle('is-scrolled', window.scrollY > 18);
   }
 
   /* ------------------------------ 动态视觉 ------------------------------ */
   function reduceMotion() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    return !!((Store.getSettings().appearance || {}).reducedMotion || window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
   function applyDynamicEffects(viewChanged) {
     if (revealObserver) { revealObserver.disconnect(); revealObserver = null; }
@@ -357,18 +372,49 @@ const UI = (function () {
   function openLearn(id) { s.view = 'learn'; s.selectedId = id; s.learnReveal = 'cover'; render(); }
   // 离开当前视图时停止正在进行的录音（录音本身不保存）
   function stopRecIfActive() {
+    recGeneration++;
+    recPending = false;
     if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (e) {} }
+    mediaRecorder = null;
+    releaseMic();
     if (recTimer) { clearInterval(recTimer); recTimer = null; }
     s.recording = false;
+    if (recBlobUrl) { URL.revokeObjectURL(recBlobUrl); recBlobUrl = null; }
+    recBlob = null;
+    resetMp3();
   }
+  function resetMp3() {
+    if (recMp3Url) URL.revokeObjectURL(recMp3Url);
+    recMp3Url = null; recEncoding = false;
+  }
+  function releaseMic() {
+    if (micStream) micStream.getTracks().forEach(track => track.stop());
+    micStream = null;
+  }
+  window.addEventListener('pagehide', stopRecIfActive);
   function goImport(editId) {
     s.view = 'import'; s.editId = editId || null;
     s.importPart = editId ? Store.getQuestion(editId).part : 1;
     s.importDraft = null;
     render();
   }
+  function goRandom() {
+    const qs = applyFilters(Store.getQuestions());
+    if (!qs.length) { toast('当前筛选条件下没有题目'); return; }
+    const choices = qs.length > 1 ? qs.filter(q => q.id !== s.randomId) : qs;
+    s.randomId = choices[Math.floor(Math.random() * choices.length)].id;
+    s.view = 'random';
+    render();
+  }
 
   /* ============================ 视图：题库浏览 ============================ */
+  function heroArt() {
+    const speaker = '<g class="scene-speaker"><rect x="230" y="170" width="63" height="81" rx="14" fill="var(--surface-solid)" stroke="currentColor" stroke-width="3"/><circle cx="261" cy="220" r="17" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="261" cy="188" r="4" fill="currentColor"/><path class="speaker-waves" d="M303 199q13 12 0 24m10-33q23 21 0 42" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></g>';
+    const night = '<svg class="theme-scene night-scene" viewBox="0 0 380 290"><ellipse cx="194" cy="263" rx="150" ry="10" fill="#060d1b"/><g class="lamp-glow"><path d="m266 70-81 170h164L292 70Z" fill="#f8d88b" opacity=".12"/><ellipse cx="264" cy="228" rx="81" ry="27" fill="#f8d88b" opacity=".12"/></g><circle class="night-star" cx="71" cy="51" r="3" fill="#eddbac"/><circle class="night-star star-two" cx="170" cy="30" r="2" fill="#eddbac"/><path d="M82 32a18 18 0 1 0 20 23A18 18 0 0 1 82 32" fill="#e5cf9b"/><g class="open-book"><path d="M45 198q50-22 106 0 55-22 104 0v52q-51-15-104 3-56-18-106-3Z" fill="#b89568" stroke="#c7aa80" stroke-width="2"/><path d="M49 188q48-20 102 3 51-23 100-3v51q-52-15-100 5-53-20-102-5Z" fill="#f2e7ce" stroke="#c7aa80" stroke-width="2"/><path d="M151 191v53M64 203q34-8 70 4m-70 9q34-7 70 5m33-14q34-12 68-6m-68 20q34-12 68-6" fill="none" stroke="#b99f7a" stroke-width="2"/><path class="book-page" d="M151 191q30-36 76-22l24 19q-49-20-100 3" fill="#fff6df" stroke="#c7aa80"/></g><path d="M296 247h44m-21 0V117l-38-41" stroke="#d2b685" stroke-width="6" fill="none" stroke-linecap="round"/><path d="m260 45 39 5 18 47h-79Z" fill="#e6c88d" stroke="#b99b62" stroke-width="3"/>' + speaker + '</svg>';
+    const forest = '<svg class="theme-scene forest-scene" viewBox="0 0 380 290"><circle class="forest-sun" cx="276" cy="60" r="30" fill="#e9cd88"/><path d="M9 246q105-55 181-6 93-52 181 0v34H9Z" fill="#d3dfb9"/><g class="tree tree-back"><path d="m66 38-39 117h24l-28 49h86l-29-49h23Z" fill="#91ad83"/><path d="M66 149v102" stroke="#73836a" stroke-width="7"/></g><g class="tree tree-front"><path d="m130 17-48 127h27l-35 62h112l-34-62h25Z" fill="#486f4e"/><path d="M130 143v113" stroke="#586148" stroke-width="9"/></g><g class="tree tree-right"><path d="m323 74-32 86h17l-25 48h79l-25-48h18Z" fill="#6f9465"/><path d="M323 171v82" stroke="#687b55" stroke-width="7"/></g><path d="M192 278q-22-31 27-54l-11-15" fill="none" stroke="#eee5c9" stroke-width="19"/><g class="forest-leaf"><path d="M188 71q27-19 37-5-4 24-37 5" fill="#8fa768"/><path d="m188 71 29-4" stroke="#5d7f55" fill="none"/></g><g class="forest-leaf leaf-two"><path d="M43 117q25-13 31 1-10 21-31-1" fill="#a4b873"/></g>' + speaker + '</svg>';
+    const id = (Store.getSettings().appearance || {}).theme;
+    return '<div class="hero-art" aria-hidden="true">' + (id === 'dark' ? night : id === 'organic' ? forest : '<div class="hero-halo"></div><div class="hero-device"><span class="wave w1"></span><span class="wave w2"></span><span class="wave w3"></span><i></i></div><span class="float-chip chip-one">Speak</span><span class="float-chip chip-two">Refine</span>') + '</div>';
+  }
   function viewLibrary() {
     const qs = Store.getQuestions();
     const tags = ['新题', '保留题', '老题'];
@@ -397,11 +443,7 @@ const UI = (function () {
               ? '从真实素材出发，持续准备、开口和复盘。你已掌握 ' + masteredCount + ' 题，完成度 ' + completion + '%。'
               : '添加自己的题，或导入当季题库。从个人素材开始，形成真正说得出口的答案。') + '</p>' +
           '</div>' +
-          '<div class="hero-art" aria-hidden="true">' +
-            '<div class="hero-halo"></div>' +
-            '<div class="hero-device"><span class="wave w1"></span><span class="wave w2"></span><span class="wave w3"></span><i></i></div>' +
-            '<span class="float-chip chip-one">Speak</span><span class="float-chip chip-two">Refine</span>' +
-          '</div>' +
+          heroArt() +
         '</div>' +
         '<div class="study-summary">' +
           '<div><b data-count="' + qs.length + '">' + qs.length + '</b><span>题目</span></div>' +
@@ -410,38 +452,20 @@ const UI = (function () {
           '<div><b data-count="' + completion + '">' + completion + '%</b><span>完成度</span></div>' +
         '</div>' +
         '<div class="toolbar">' +
+          '<div class="toolbar-main"><div class="part-tabs" role="group" aria-label="题目部分">' +
+            partFilter('all', '全部', partSummary(qs, 'all')) + partFilter('1', 'Part 1', partSummary(qs, '1')) + partFilter('2', 'Part 2', partSummary(qs, '2')) + partFilter('3', 'Part 3', partSummary(qs, '3')) +
+          '</div><label class="toolbar-search"><span class="sr-only">搜索题库</span><input id="searchInput" class="search" placeholder="搜索话题或题目…" value="' + esc(s.search) + '"></label></div>' +
           '<div class="filters">' +
-            '<label>模块：</label>' + partFilter('all', '全部', partSummary(qs, 'all')) + partFilter('1', 'Part 1', partSummary(qs, '1')) + partFilter('2', 'Part 2', partSummary(qs, '2')) + partFilter('3', 'Part 3', partSummary(qs, '3')) +
-            '<select id="freshFilter" title="按新旧筛选（本季新题 / 保留话题 / 必考话题）" style="margin-left:14px">' +
-              '<option value="all">全部</option>' +
-              fresh.map(f => '<option value="' + esc(f) + '"' + (s.filterFresh === f ? ' selected' : '') + '>' + esc(f) + '</option>').join('') +
-            '</select>' +
-            '<label style="margin-left:14px">主题：</label>' +
-            '<select id="themeFilter">' +
-              '<option value="all">全部</option>' +
-              themes.map(t => '<option value="' + esc(t) + '"' + (s.filterTheme === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') +
-            '</select>' +
-            '<label style="margin-left:14px">标签：</label>' +
-            '<select id="tagFilter">' +
-              '<option value="all"' + (s.filterTag === 'all' ? ' selected' : '') + '>全部</option>' +
-              tags.map(t => '<option value="' + esc(t) + '"' + (s.filterTag === t ? ' selected' : '') + '>' + esc(t) + '</option>').join('') +
-            '</select>' +
-            '<label style="margin-left:14px">进度：</label>' +
-            '<select id="progressFilter">' +
-              '<option value="all">全部进度</option>' +
-              '<option value="unpracticed"' + (s.filterProgress === 'unpracticed' ? ' selected' : '') + '>未练习</option>' +
-              '<option value="learning"' + (s.filterProgress === 'learning' ? ' selected' : '') + '>掌握中</option>' +
-              '<option value="mastered"' + (s.filterProgress === 'mastered' ? ' selected' : '') + '>已掌握</option>' +
-            '</select>' +
+            '<label class="filter-field"><span>新旧</span><select id="freshFilter"><option value="all">全部新旧</option>' + fresh.map(f => '<option value="' + esc(f) + '"' + (s.filterFresh === f ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select></label>' +
+            '<label class="filter-field"><span>主题</span><select id="themeFilter"><option value="all">全部主题</option>' + themes.map(value => '<option value="' + esc(value) + '"' + (s.filterTheme === value ? ' selected' : '') + '>' + esc(value) + '</option>').join('') + '</select></label>' +
+            '<label class="filter-field"><span>标签</span><select id="tagFilter"><option value="all">全部标签</option>' + tags.map(value => '<option value="' + esc(value) + '"' + (s.filterTag === value ? ' selected' : '') + '>' + esc(value) + '</option>').join('') + '</select></label>' +
+            '<label class="filter-field"><span>进度</span><select id="progressFilter"><option value="all">全部进度</option>' + [['unpracticed','未练习'],['learning','掌握中'],['mastered','已掌握']].map(pair => '<option value="' + pair[0] + '"' + (s.filterProgress === pair[0] ? ' selected' : '') + '>' + pair[1] + '</option>').join('') + '</select></label>' +
           '</div>' +
-          '<div class="tool-actions">' +
+          '<div class="tool-actions"><div class="toolbar-secondary">' +
             '<button class="sm" data-act="toggleAllFolders">' + (allCollapsed ? '全部展开' : '全部收起') + '</button>' +
-            '<input id="searchInput" class="search" placeholder="搜索话题名或题目名…" value="' + esc(s.search) + '">' +
-            '<button class="sm ghost" id="importBankBtn">📥 导入题库</button>' +
-            '<input type="file" id="importBankFile" accept=".json,application/json" hidden>' +
-            '<button class="sm ' + (s.selectMode ? 'primary' : '') + '" data-act="toggleSelect">' + (s.selectMode ? '✓ 选择中' : '批量删除') + '</button>' +
-            '<button class="sm" data-act="settings">⚙ 设置</button>' +
-            '<button class="primary" data-act="new">+ 导入新题</button>' +
+            '<button class="sm" data-act="toggleSelect">' + (s.selectMode ? '✓ 选择中' : '批量管理') + '</button>' +
+            '<button class="sm ghost" data-act="settings">⚙ 设置</button></div>' +
+            '<div class="toolbar-primary"><button class="sm" data-act="random">🎲 随机练习</button><button class="primary sm" data-act="new">+ 添加题目</button></div>' +
           '</div>' +
         '</div>' +
         '<div class="result-count" id="libCount">共 ' + stats.topics + ' 话题 · ' + stats.questions + ' 题</div>' +
@@ -469,8 +493,8 @@ const UI = (function () {
     const hasAns = hasAnswer(q);
     const checked = (s.selectMode && s.selected[q.id]) ? ' checked' : '';
     return '' +
-      '<div class="card' + (s.selectMode ? ' selecting' : '') + '" data-id="' + q.id + '" data-topic="' + esc((q.topic || '').toLowerCase()) + '" data-title="' + esc((q.title || '').toLowerCase()) + '">' +
-        (s.selectMode ? '<label class="card-check"><input type="checkbox" data-sel="' + q.id + '"' + checked + '></label>' : '') +
+      '<div class="card' + (s.selectMode ? ' selecting' : '') + '" data-id="' + esc(q.id) + '" data-topic="' + esc((q.topic || '').toLowerCase()) + '" data-title="' + esc((q.title || '').toLowerCase()) + '">' +
+        (s.selectMode ? '<label class="card-check"><input type="checkbox" data-sel="' + esc(q.id) + '"' + checked + '></label>' : '') +
         '<div class="card-head">' +
           '<span class="badge p' + q.part + '">' + partLabel(q.part) + '</span>' +
           (q.freshness ? '<span class="fresh">' + esc(q.freshness) + '</span>' : '') +
@@ -488,8 +512,8 @@ const UI = (function () {
         '</div>' +
         (s.selectMode ? '' :
           '<div class="card-actions">' +
-            '<button class="sm card-btn" data-act="prepare" data-id="' + q.id + '">📚 准备</button>' +
-            '<button class="sm primary card-btn" data-act="learn" data-id="' + q.id + '">🎯 学习</button>' +
+            '<button class="sm card-btn" data-act="prepare" data-id="' + esc(q.id) + '">📚 准备</button>' +
+            '<button class="sm primary card-btn" data-act="learn" data-id="' + esc(q.id) + '">🎯 学习</button>' +
           '</div>') +
       '</div>';
   }
@@ -521,7 +545,7 @@ const UI = (function () {
   }
   // 按 topic 把题目分组（空 topic 归入「未分类」，排在最后）
   function groupByTopic(qs) {
-    const groups = {}, order = [];
+    const groups = Object.create(null), order = [];
     qs.forEach(q => {
       const key = (q.topic && q.topic.trim()) ? q.topic.trim() : '未分类';
       if (!groups[key]) { groups[key] = []; order.push(key); }
@@ -545,7 +569,7 @@ const UI = (function () {
     return groupByTopic(qs).map((g, idx) => {
       const collapsed = folderCollapsed(g, idx);
       return '<section class="folder">' +
-        '<div class="folder-head" data-topic="' + esc(g.topic) + '">' +
+        '<div class="folder-head" role="button" tabindex="0" aria-expanded="' + (!collapsed) + '" data-topic="' + esc(g.topic) + '">' +
           '<span class="folder-ico">' + (collapsed ? '📁' : '📂') + '</span>' +
           '<span class="folder-name">' + esc(g.topic) + '</span>' +
           '<span class="folder-count">' + g.items.length + ' 题</span>' +
@@ -557,6 +581,7 @@ const UI = (function () {
   }
   // 仅绑定「题目列表」区域内的动态元素（卡片/文件夹），供整页渲染与局部刷新复用
   function bindLibraryCards(root) {
+    $all('.folder-head', root).forEach(head => head.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); head.click(); } }));
     $all('.card', root).forEach(c => c.addEventListener('click', () => {
       if (s.selectMode) { const id = c.getAttribute('data-id'); s.selected[id] = !s.selected[id]; render(); }
     }));
@@ -568,7 +593,7 @@ const UI = (function () {
     });
     $all('.folder-head', root).forEach(h => h.addEventListener('click', () => {
       const t = h.getAttribute('data-topic');
-      s.topicCollapsed[t] = !s.topicCollapsed[t];
+      s.topicCollapsed[t] = h.getAttribute('aria-expanded') === 'true';
       render();
     }));
   }
@@ -589,22 +614,8 @@ const UI = (function () {
     const thf = $('#themeFilter'); if (thf) thf.addEventListener('change', () => { s.filterTheme = thf.value; render(); });
     const tf = $('#tagFilter'); if (tf) tf.addEventListener('change', () => { s.filterTag = tf.value; render(); });
     const pf = $('#progressFilter'); if (pf) pf.addEventListener('change', () => { s.filterProgress = pf.value; render(); });
-    const ibBtn = $('#importBankBtn'); if (ibBtn) ibBtn.addEventListener('click', () => { const f = $('#importBankFile'); if (f) f.click(); });
-    const ibFile = $('#importBankFile');
-    if (ibFile) ibFile.addEventListener('change', () => {
-      const file = ibFile.files && ibFile.files[0]; if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const r = Store.importQuestionBank(JSON.parse(reader.result));
-          toast('已导入题库：新增 ' + r.added + ' 题，跳过重复 ' + r.skipped + ' 题');
-          s.filterPart = 'all'; render();
-        } catch (e) { alert('导入题库失败：' + e.message); }
-        ibFile.value = '';
-      };
-      reader.readAsText(file);
-    });
     $all('[data-act="new"]').forEach(b => b.addEventListener('click', () => goImport(null)));
+    $all('[data-act="random"]').forEach(b => b.addEventListener('click', () => goRandom()));
     $all('[data-act="settings"]').forEach(b => b.addEventListener('click', () => go('settings')));
     // 卡片/文件夹的动态绑定（准备/学习/选择/展开收起）统一由 bindLibraryCards 处理
     bindLibraryCards(document);
@@ -630,7 +641,7 @@ const UI = (function () {
     // 全部收起 / 展开（当前筛选结果下的所有 topic 文件夹）
     $all('[data-act="toggleAllFolders"]').forEach(b => b.addEventListener('click', () => {
       const gs = groupByTopic(applyFilters(Store.getQuestions()));
-      const collapse = !gs.every(g => s.topicCollapsed[g.topic]); // 有展开的就全部收起，否则全部展开
+      const collapse = !gs.every((g, i) => folderCollapsed(g, i)); // 有展开的就全部收起，否则全部展开
       gs.forEach(g => { s.topicCollapsed[g.topic] = collapse; });
       render();
     }));
@@ -647,15 +658,15 @@ const UI = (function () {
     const edit = s.editId ? Store.getQuestion(s.editId) : null;
     const part = (s.importPart != null) ? s.importPart : (edit ? edit.part : 1);
     const draft = s.importDraft;
-    const titleVal = edit ? edit.title : (draft ? draft.title : '');
-    const tags = edit ? edit.tags : (draft ? draft.tags : []);
+    const titleVal = draft ? draft.title : edit ? edit.title : '';
+    const tags = draft ? draft.tags : edit ? edit.tags : [];
     const p3 = (part === 2)
-      ? (edit ? Store.getP3Of(edit.id) : (draft ? draft.p3.map(t => ({ title: t })) : []))
+      ? (draft && draft.p3 ? draft.p3 : edit ? Store.getP3Of(edit.id) : [])
       : [];
     const allTags = ['新题', '保留题', '老题'];
-    const freshVal = edit ? (edit.freshness || '') : (draft ? (draft.freshness || '') : '');
-    const themeVal = edit ? (edit.theme || '') : (draft ? (draft.theme || '') : '');
-    const topicVal = edit ? (edit.topic || '') : (draft ? (draft.topic || '') : '');
+    const freshVal = draft ? draft.freshness || '' : edit ? edit.freshness || '' : '';
+    const themeVal = draft ? draft.theme || '' : edit ? edit.theme || '' : '';
+    const topicVal = draft ? draft.topic || '' : edit ? edit.topic || '' : '';
     const existingThemes = [];
     const existingTopics = [];
     Store.getQuestions().forEach(q => {
@@ -699,11 +710,14 @@ const UI = (function () {
           (part === 3 ?
             '<div class="form-group"><label>关联的 Part 2 题目</label><select id="p2Sel">' +
               Store.getQuestions().filter(q => q.part === 2).map(q =>
-                '<option value="' + q.id + '"' + (edit && edit.p2Id === q.id ? ' selected' : '') + '>' + esc(q.title) + '</option>').join('') +
+                '<option value="' + esc(q.id) + '"' + ((draft ? draft.p2Id : edit && edit.p2Id) === q.id ? ' selected' : '') + '>' + esc(q.title) + '</option>').join('') +
             '</select></div>' : '') +
           '<div class="form-group">' +
-            '<label>' + (part === 2 ? 'Part 2 题目（含提示，如 "Describe a..."）' : '题目 / 提示') + '</label>' +
-            '<textarea id="qTitle" rows="3" spellcheck="true" lang="en" placeholder="输入题目内容...">' + esc(titleVal) + '</textarea>' +
+            '<label>' + (part === 2 ? 'Part 2 题目（含提示，如 "Describe a..."）' : (edit ? '题目 / 提示' : 'Part 1 题目（可多条）')) + '</label>' +
+            (part === 1 && !edit
+              ? '<div id="p1list">' + (draft && draft.p1 && draft.p1.length ? draft.p1.map(title => p1Item({ title })).join('') : p1Item({ title: titleVal || '' })) + '</div>' +
+                '<button type="button" class="sm" id="addP1">+ 添加 Part 1 题目</button>'
+              : '<textarea id="qTitle" rows="3" spellcheck="true" lang="en" placeholder="输入题目内容...">' + esc(titleVal) + '</textarea>') +
           '</div>' +
           '<div class="form-row2">' +
             '<div class="form-group">' +
@@ -733,8 +747,12 @@ const UI = (function () {
         '</form>' +
       '</section>';
   }
+  function p1Item(p) {
+    return '<div class="p3item"><textarea rows="2" class="p1text" spellcheck="true" lang="en" placeholder="输入题目内容...">' + esc(p.title || '') + '</textarea>' +
+      '<button type="button" class="sm danger p1del">×</button></div>';
+  }
   function p3Item(p) {
-    return '<div class="p3item"><textarea rows="2" class="p3text" spellcheck="true" lang="en" placeholder="Part 3 追问内容...">' + esc(p.title || '') + '</textarea>' +
+    return '<div class="p3item" data-question-id="' + esc(p.id || '') + '"><textarea rows="2" class="p3text" spellcheck="true" lang="en" placeholder="Part 3 追问内容...">' + esc(p.title || '') + '</textarea>' +
       '<button type="button" class="sm danger p3del">×</button></div>';
   }
   const bindImport = function () {
@@ -758,6 +776,15 @@ const UI = (function () {
       bindP3Del();
     });
     bindP3Del();
+    const addP1 = $('#addP1');
+    if (addP1) addP1.addEventListener('click', () => {
+      const list = $('#p1list');
+      const div = document.createElement('div');
+      div.innerHTML = p1Item({ title: '' });
+      list.appendChild(div.firstChild);
+      bindP1Del();
+    });
+    bindP1Del();
 
     // 自定义标签
     const ct = $('#customTag');
@@ -773,11 +800,16 @@ const UI = (function () {
           span.addEventListener('click', () => span.remove());
         }
         ct.value = '';
+        captureImportDraft();
       }
     });
-    $all('#customTags .tag.rm').forEach(el => el.addEventListener('click', () => el.remove()));
+    $all('#customTags .tag.rm').forEach(el => el.addEventListener('click', () => { el.remove(); captureImportDraft(); }));
 
     const form = $('#importForm');
+    if (form) {
+      form.addEventListener('input', captureImportDraft);
+      form.addEventListener('change', e => { if (e.target.id !== 'partSel') captureImportDraft(); });
+    }
     if (form) form.addEventListener('submit', e => {
       e.preventDefault();
       submitImport();
@@ -785,28 +817,44 @@ const UI = (function () {
   };
   function bindP3Del() {
     $all('.p3del').forEach(b => b.addEventListener('click', () => {
-      const item = b.closest('.p3item'); if (item) item.remove();
+      const item = b.closest('.p3item'); if (item) { item.remove(); captureImportDraft(); }
+    }));
+  }
+  function bindP1Del() {
+    $all('.p1del').forEach(b => b.addEventListener('click', () => {
+      const item = b.closest('.p3item'); if (item) { item.remove(); captureImportDraft(); }
     }));
   }
   function cssEsc(s) { return s.replace(/"/g, '\\"'); }
 
   // 切换"所属部分"前，暂存当前表单内容，避免重渲染后丢失
   function captureImportDraft() {
-    const d = { title: '', tags: [], p3: [], freshness: '', theme: '', topic: '' };
+    const d = { title: '', tags: [], p1: [], p3: [], p2Id: '', freshness: '', theme: '', topic: '' };
     const t = $('#qTitle'); if (t) d.title = t.value;
+    else {
+      const p1items = $all('#p1list .p1text').map(x => x.value.trim()).filter(Boolean);
+      d.p1 = p1items;
+      if (p1items.length) d.title = p1items[0];
+    }
     const f = $('#freshSel'); if (f) d.freshness = f.value;
     const th = $('#qTheme'); if (th) d.theme = th.value.trim();
     const tp = $('#qTopic'); if (tp) d.topic = tp.value.trim();
     d.tags = $all('#tagPick input:checked').map(c => c.value)
       .concat($all('#customTags .tag.rm').map(el => el.getAttribute('data-tag')));
-    $all('#p3list .p3text').forEach(x => { const v = x.value.trim(); if (v) d.p3.push(v); });
+    const parent = $('#p2Sel'); if (parent) d.p2Id = parent.value;
+    $all('#p3list .p3text').forEach(x => { d.p3.push({ id: x.closest('.p3item').getAttribute('data-question-id') || '', title: x.value }); });
     s.importDraft = d;
   }
 
   function submitImport() {
     const part = parseInt($('#partSel').value, 10);
-    const title = $('#qTitle').value.trim();
-    if (!title) { alert('请填写题目内容'); return; }
+    const qt = $('#qTitle');
+    const title = qt ? qt.value.trim() : '';
+    // Part 1 多题模式：至少有一条非空
+    if (part === 1 && !qt) {
+      const p1texts = $all('#p1list .p1text').map(t => t.value.trim()).filter(Boolean);
+      if (!p1texts.length) { alert('请填写至少一条题目'); return; }
+    } else if (!title) { alert('请填写题目内容'); return; }
     const tags = $all('#tagPick input:checked').map(c => c.value)
       .concat($all('#customTags .tag.rm').map(el => el.getAttribute('data-tag')));
     const freshness = ($('#freshSel') ? $('#freshSel').value : '');
@@ -816,7 +864,8 @@ const UI = (function () {
 
     if (s.editId) {
       // 编辑：更新现有题目
-      Store.updateQuestion(s.editId, { part, title, tags: base.tags, freshness: base.freshness, theme: base.theme, topic: base.topic });
+      const parentId = part === 3 && $('#p2Sel') ? $('#p2Sel').value : null;
+      Store.updateQuestion(s.editId, { part, title, tags: base.tags, freshness: base.freshness, theme: base.theme, topic: base.topic, p2Id: parentId });
       // 若是 P2 同步 P3；若改为非 P2，清理可能遗留的 P3 子题，避免孤儿数据
       if (part === 2) syncP3(s.editId);
       else Store.getP3Of(s.editId).forEach(c => Store.deleteQuestion(c.id));
@@ -842,18 +891,25 @@ const UI = (function () {
       toast('已导入 Part 2 及其 Part 3'); go('library'); return;
     }
 
-    // Part 1
-    Store.addQuestion({ part: 1, title, tags: base.tags, freshness: base.freshness, theme: base.theme, topic: base.topic });
-    toast('已导入 Part 1'); go('library');
+    // Part 1 —— 多题模式（编辑模式走单题，新建模式走多条文本域）
+    if (s.editId) {
+      Store.addQuestion({ part: 1, title, tags: base.tags, freshness: base.freshness, theme: base.theme, topic: base.topic });
+      toast('已保存 Part 1'); go('library'); return;
+    }
+    const p1texts = $all('#p1list .p1text').map(t => t.value.trim()).filter(Boolean);
+    if (!p1texts.length) { alert('请填写至少一条题目'); return; }
+    p1texts.forEach(t => Store.addQuestion({ part: 1, title: t, tags: base.tags, freshness: base.freshness, theme: base.theme, topic: base.topic }));
+    toast('已导入 Part 1（共 ' + p1texts.length + ' 条）'); go('library');
   }
   function syncP3(p2Id) {
     const p2 = Store.getQuestion(p2Id);
     const existing = Store.getP3Of(p2Id); // 当前顺序即表单顺序
-    const texts = $all('#p3list .p3text').map(t => t.value.trim());
+    const rows = $all('#p3list .p3text');
     const newIds = [];
-    texts.forEach((t, i) => {
+    rows.forEach(row => {
+      const t = row.value.trim();
       if (!t) return;
-      const old = existing[i];
+      const old = existing.find(q => q.id === row.closest('.p3item').getAttribute('data-question-id'));
       if (old && old.p2Id === p2Id) {
         // 原地更新标题，保留 questionId → 该子题的答案/笔记不丢失
         Store.updateQuestion(old.id, { title: t, tags: p2.tags, freshness: p2.freshness, theme: p2.theme, topic: p2.topic });
@@ -880,7 +936,8 @@ const UI = (function () {
       '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
         '<h2>准备模式 · ' + partLabel(q.part) + '</h2>' +
         '<div class="spacer"></div>' +
-        '<button class="sm" data-act="editMeta" data-id="' + q.id + '">✎ 编辑题目</button>' +
+        '<button class="sm" data-open-learn="' + esc(q.id) + '">开始练习 →</button>' +
+        '<button class="sm" data-act="editMeta" data-id="' + esc(q.id) + '">✎ 编辑题目</button>' +
         '<button class="sm ' + (s.prepareMode === 'edit' ? 'primary' : '') + '" data-act="toggleMode">' +
           (s.prepareMode === 'edit' ? '完成编辑' : '✎ 编辑答案') + '</button>' +
       '</div>';
@@ -904,7 +961,9 @@ const UI = (function () {
       body = readingBody(q);
     }
 
-    return '<section class="view prepare">' + head + qblock + body + '</section>';
+    return '<section class="view prepare">' + head + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
+      '<div class="study-workspace"><main class="workspace-main">' + body + '</main>' +
+      '<aside class="workspace-side" aria-label="素材与笔记">' + materialSection(q) + noteSection(q) + '</aside></div></section>';
   }
 
   function editBody(q) {
@@ -914,8 +973,9 @@ const UI = (function () {
     return '' +
       '<div class="answer-edit">' +
         '<div class="sub">编写你的口语答案（用于背诵）：<span class="muted">当前用户：' + esc((Store.getUser(Store.getCurrentUser()) || {}).name) + '</span></div>' +
-        '<textarea id="ansInput" rows="12" spellcheck="true" lang="en" placeholder="在此输入答案...">' + esc(a.answer || '') + '</textarea>' +
-        '<div class="wc" id="ansWc"></div>' +
+        '<textarea id="ansInput" rows="12" spellcheck="true" lang="en" placeholder="在此输入答案，支持 Markdown...">' + esc(a.answer || '') + '</textarea>' +
+        markdownPreview('ansInput', a.answer) +
+        '<div class="editor-status"><div class="wc" id="ansWc"></div><span id="answerSaved" class="muted">自动保存已开启</span></div>' +
         '<div class="kwbar">' +
           '<button type="button" class="sm" id="markKw">⭐ 标记选中文本为关键词</button>' +
           '<span class="hint">在上方选中一段文字后点击，可在学习模式中显示。</span>' +
@@ -924,8 +984,6 @@ const UI = (function () {
         '<div class="form-actions">' +
           '<button type="button" class="primary" id="saveAns">保存答案</button>' +
         '</div>' +
-        materialSection(q) +
-        noteSection(q) +
       '</div>';
   }
 
@@ -942,17 +1000,14 @@ const UI = (function () {
       '<div class="answer-read">' +
         '<div class="sub">答案（阅读 / 背诵）：<span class="muted">当前用户：' + esc((Store.getUser(Store.getCurrentUser()) || {}).name) + '</span></div>' +
         ansHtml +
-        (a.answer && a.answer.trim() ? ttsBtn('朗读答案', a.answer) : '') +
-        '<div class="kwlist"><span class="muted">关键词：</span>' + kwChips + '</div>' +
+        (a.answer && a.answer.trim() ? ttsBtn('朗读答案', markdownText(a.answer)) : '') +
+        '<div id="kwList" class="kwlist"><span class="muted">关键词：</span>' + kwChips + '</div>' +
         '<div class="tool-row">' +
           '<button type="button" class="sm" id="grammarBtn">🧠 语法检测</button>' +
           '<button type="button" class="sm primary" id="aiBtn">✨ AI 生成答案</button>' +
         '</div>' +
         '<div id="grammarResult"></div>' +
         aiPanelHtml(q) +
-        materialSection(q) +
-        practiceRow(q) +
-        noteSection(q) +
       '</div>';
   }
 
@@ -997,13 +1052,9 @@ const UI = (function () {
   const bindPrepare = function () {
     const q = Store.getQuestion(s.selectedId);
     if (!q) return;
+    bindPractice(q);
+    const learnLink = $('[data-open-learn]'); if (learnLink) learnLink.addEventListener('click', () => openLearn(q.id));
     $all('[data-act="editMeta"]').forEach(b => b.addEventListener('click', () => goImport(b.getAttribute('data-id'))));
-    // 保存笔记（仅写笔记字段，不影响答案，也不重渲染以免丢失正在编辑的内容/录音）
-    $all('[data-act="saveNote"]').forEach(b => b.addEventListener('click', () => {
-      const ta = $('#noteInput'); if (!ta) return;
-      Store.saveNote(q.id, { note: ta.value });
-      const tip = $('#noteSaved'); if (tip) tip.textContent = '已保存 ' + new Date().toLocaleTimeString();
-    }));
     const tm = $('[data-act="toggleMode"]');
     if (tm) tm.addEventListener('click', () => {
       if (s.prepareMode === 'edit') {
@@ -1020,15 +1071,15 @@ const UI = (function () {
       const mk = $('#markKw');
       if (mk) mk.addEventListener('click', () => {
         const ta = $('#ansInput');
-        const sel = ta.value.substring(ta.selectionStart, ta.selectionEnd).trim();
+        const sel = markdownText(ta.value.substring(ta.selectionStart, ta.selectionEnd)).trim();
         if (!sel) { alert('请先在文本框中选中一段文字。'); return; }
         const kws = ansOf(q).keywords || [];
-        if (!kws.some(k => k.toLowerCase() === sel.toLowerCase())) { kws.push(sel); Store.saveAnswer(q.id, { keywords: kws }); }
+        if (!kws.some(k => k.toLowerCase() === sel.toLowerCase())) { kws.push(sel); Store.saveAnswer(q.id, { keywords: kws, answer: ta.value }); }
         render();
       });
       $all('#kwList .tag.rm').forEach(el => el.addEventListener('click', () => {
         const k = el.getAttribute('data-kw');
-        Store.saveAnswer(q.id, { keywords: (ansOf(q).keywords || []).filter(x => x !== k) });
+        Store.saveAnswer(q.id, { keywords: (ansOf(q).keywords || []).filter(x => x !== k), answer: $('#ansInput') ? $('#ansInput').value : ansOf(q).answer });
         render();
       }));
       const sa = $('#saveAns');
@@ -1043,7 +1094,7 @@ const UI = (function () {
       // 阅读模式
       $all('#kwList .tag.rm').forEach(el => el.addEventListener('click', () => {
         const k = el.getAttribute('data-kw');
-        Store.saveAnswer(q.id, { keywords: (ansOf(q).keywords || []).filter(x => x !== k) });
+        Store.saveAnswer(q.id, { keywords: (ansOf(q).keywords || []).filter(x => x !== k), answer: $('#ansInput') ? $('#ansInput').value : ansOf(q).answer });
         render();
       }));
       const gb = $('#grammarBtn');
@@ -1052,7 +1103,6 @@ const UI = (function () {
       if (ab) ab.addEventListener('click', () => runAI(q));
       bindAiPanel(q);
       bindMaterials(q);
-      bindPractice(q);
     }
   };
 
@@ -1097,6 +1147,7 @@ const UI = (function () {
   }
 
   function bindAiPanel(q) {
+    const aiResult = $('#aiResult'); if (aiResult) aiResult.addEventListener('input', () => { s.aiResult = aiResult.value; });
     const acc = $('#aiAccept');
     if (acc) acc.addEventListener('click', () => {
       Store.saveAnswer(q.id, { answer: $('#aiResult').value, aiGenerated: true });
@@ -1122,10 +1173,11 @@ const UI = (function () {
       render();
     });
     const cl = $('#aiClose');
-    if (cl) cl.addEventListener('click', () => { s.aiState = 'idle'; render(); });
+    if (cl) cl.addEventListener('click', () => { aiGeneration++; s.aiBusy = false; s.aiState = 'idle'; render(); });
 
     const send = $('#chatSend');
     if (send) send.addEventListener('click', () => {
+      if (s.aiBusy) return;
       const inp = $('#chatInput'); const text = inp.value.trim(); if (!text) return;
       s.aiChat.push({ role: 'user', content: text });
       render();
@@ -1148,21 +1200,28 @@ const UI = (function () {
     s.aiState = 'loading'; render();
     doGenerate(q, ansOf(q).answer || '');
   }
+  let aiGeneration = 0;
   async function doGenerate(q, context) {
+    const generation = ++aiGeneration, owner = currentViewKey();
     try {
       const ans = await AI.generateAnswer(q, context, collectMaterials());
+      if (generation !== aiGeneration || owner !== currentViewKey()) return;
+      if (!ans) throw new Error('接口返回了空答案，请重试');
       s.aiResult = ans; s.aiState = 'result';
-    } catch (e) { alert('AI 生成失败：' + e.message); s.aiState = 'idle'; }
+    } catch (e) { if (generation !== aiGeneration || owner !== currentViewKey()) return; alert('AI 生成失败：' + e.message); s.aiState = 'idle'; }
     render();
   }
   async function doChat(q) {
+    const generation = ++aiGeneration, owner = currentViewKey();
     s.aiBusy = true;
+    const button = $('#chatSend'); if (button) button.disabled = true;
     try {
       const sys = Store.getSettings().ai.presetPrompt || 'You are an IELTS speaking coach.';
       const msgs = [{ role: 'system', content: sys }].concat(s.aiChat);
       const reply = await AI.chat(msgs);
+      if (generation !== aiGeneration || owner !== currentViewKey()) return;
       s.aiChat.push({ role: 'assistant', content: reply });
-    } catch (e) { alert('对话失败：' + e.message); s.aiChat.pop(); }
+    } catch (e) { if (generation !== aiGeneration || owner !== currentViewKey()) return; alert('对话失败：' + e.message); s.aiChat.pop(); }
     s.aiBusy = false; render();
   }
 
@@ -1173,7 +1232,7 @@ const UI = (function () {
     if (box) box.innerHTML = '<div class="loading">语法检测中…</div>';
     try {
       if (!navigator.onLine || !st.grammar.enabled) throw new Error('离线或已关闭语法检测');
-      const matches = await Grammar.check(ansOf(q).answer, st.accent === 'en-US' ? 'en-US' : 'en-GB');
+      const matches = await Grammar.check(markdownText(ansOf(q).answer), st.accent === 'en-US' ? 'en-US' : 'en-GB');
       if (!matches.length) { box.innerHTML = '<div class="ok-msg">✓ 未检测到明显语法问题。</div>'; return; }
       box.innerHTML = '<div class="sub">发现 ' + matches.length + ' 处建议：</div>' +
         '<ul class="grammar-list">' + matches.slice(0, 20).map(m =>
@@ -1185,15 +1244,71 @@ const UI = (function () {
     }
   }
 
+  /* ============================ 视图：随机抽题 ============================ */
+  function viewRandom() {
+    const q = Store.getQuestion(s.randomId);
+    if (!q) return '<section class="view"><div class="empty">题库无题或当前筛选条件无结果。</div></section>';
+    const p3 = q.part === 2 ? Store.getP3Of(q.id) : [];
+    const ans = ansOf(q);
+    const hasAns = ans.answer && ans.answer.trim();
+    const hasKw = (ans.keywords || []).length > 0;
+    const reveal = s.learnReveal || 'cover';
+
+    let answerBlock = '';
+    if (hasAns) {
+      const displayed = '<div class="markdown-body">' + renderAnswer(ans.answer, ans.keywords, reveal) + '</div>';
+      const progress = ans.progress || {};
+      const level = progress.level || 0;
+      answerBlock =
+        '<div class="learn-answer">' +
+          '<div class="reveal-bar">' +
+            '<button class="sm ' + (reveal === 'cover' ? 'primary' : '') + '" data-rev="cover">全部掩盖</button>' +
+            (hasKw ? '<button class="sm ' + (reveal === 'keyword' ? 'primary' : '') + '" data-rev="keyword">显示关键词</button>' : '') +
+            '<button class="sm ' + (reveal === 'all' ? 'primary' : '') + '" data-rev="all">显示全部</button>' +
+          '</div>' +
+          displayed +
+          '<div class="ans-actions">' +
+            ttsBtn('朗读答案', markdownText(ans.answer), '朗读中...') +
+            (progress.practiceCount ? '<span class="muted">已练 ' + progress.practiceCount + ' 次</span>' : '') +
+            '<div class="self-assess">' +
+              '<button type="button" class="sm ' + (level === 1 ? 'danger' : '') + '" data-practice="1">还不熟</button>' +
+              '<button type="button" class="sm ' + (level === 2 ? 'primary' : '') + '" data-practice="2">基本会</button>' +
+              '<button type="button" class="sm success ' + (level === 3 ? 'on' : '') + '" data-practice="3">已掌握</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      answerBlock = '<div class="empty" style="text-align:center;padding:2rem">暂无答案，去准备模式写一个吧。</div>';
+    }
+
+    return '' +
+      '<section class="view">' +
+        '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
+          '<h2>随机抽题 · ' + partLabel(q.part) + '</h2></div>' +
+        '<div class="qblock">' +
+          '<div class="qhead"><span class="badge p' + q.part + '">' + partLabel(q.part) + '</span>' +
+            (q.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' +
+          '<div class="qtext">' + esc(q.title) + '</div>' + ttsBtn('读题', q.title) +
+          (p3.length ? '<div class="p3block"><div class="sub">Part 3 追问：</div>' +
+            p3.map(function (p) { return '<div class="p3row"><span>' + esc(p.title) + '</span>' + ttsBtn('读', p.title) + '</div>'; }).join('') + '</div>' : '') +
+        '</div>' +
+        answerBlock +
+        '<div style="text-align:center;padding:1.5rem">' +
+          '<button class="danger" id="nextRandomBtn">🎲 下一个随机题</button>' +
+        '</div>' +
+      '</section>';
+  }
+
   /* ===================== 视图：学习模式（含录音行） ===================== */
   // 录音行：录音中显示计时，停止后用原生 audio 控件提供进度条
   function recRowHtml() {
-    return '<div class="rec-row"><span class="muted">练习录音（不保存）：</span>' +
+    return '<div class="rec-row"><b>开口练习</b><span class="muted rec-help">仅本页保留 · 可下载 MP3</span>' +
       (s.recording
-        ? '<span class="rec-dot"></span><span class="rec-state">录音中 <b id="recTime">00:00</b></span><button class="sm danger" id="recBtn">⏹ 停止</button>'
+        ? '<span class="rec-dot"></span><span class="rec-state">录音中 <b id="recTime">' + fmtTime(Date.now() - recStartTs) + '</b></span><button class="sm danger" id="recBtn">⏹ 停止</button>'
         : (recBlobUrl
-            ? '<audio id="recAudio" controls preload="metadata" src="' + recBlobUrl + '"></audio><span id="recDur" class="muted"></span><button class="sm" id="recBtn">🎙 重新录音</button>'
-            : '<button class="sm" id="recBtn">🎙 开始录音</button>')) +
+            ? '<audio id="recAudio" controls controlslist="nodownload" preload="metadata" src="' + recBlobUrl + '"></audio><span id="recDur" class="muted"></span><button class="sm" id="recBtn">🎙 重新录音</button><button class="ghost sm recording-download" id="downloadRec"' + (recEncoding ? ' disabled' : '') + '>' + (recEncoding ? '正在转换 MP3…' : '下载 MP3') + '</button>'
+            : '<button class="sm" id="recBtn"' + (recPending ? ' disabled' : '') + '>' + (recPending ? '正在连接麦克风…' : '🎙 开始录音') + '</button>')) +
+      (!s.recording && micStream ? '<span class="muted rec-help">麦克风已连接 · 暂停采集</span><button class="ghost sm" id="releaseMic">断开麦克风</button>' : '') +
       '</div>';
   }
 
@@ -1205,7 +1320,7 @@ const UI = (function () {
 
     const head =
       '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
-        '<h2>学习模式 · ' + partLabel(q.part) + '</h2></div>';
+        '<h2>学习模式 · ' + partLabel(q.part) + '</h2><div class="spacer"></div><button class="sm" id="prepareFromLearn">✎ 去准备答案</button></div>';
 
     const qblock =
       '<div class="qblock">' +
@@ -1230,65 +1345,139 @@ const UI = (function () {
 
     let ansHtml;
     if (!hasAns) {
-      ansHtml = '<div class="empty">该题目尚未准备答案，请先到准备模式编写。</div>';
+      ansHtml = '<div class="empty">该题目尚未准备答案，可点击上方「去准备答案」开始编写，也可以直接录音练习。</div>';
     } else {
       ansHtml = '<div class="answer-doc learn">' + renderAnswer(a.answer, a.keywords, s.learnReveal) + '</div>' +
-        (s.learnReveal !== 'cover' ? ttsBtn('朗读答案', a.answer) : '');
+        ttsBtn('朗读答案', markdownText(a.answer));
     }
 
-    return '<section class="view learn learn-view">' + head + qblock + revealBtns + recRow + ansHtml + practiceRow(q) + noteSection(q) + '</section>';
+    return '<section class="view learn learn-view">' + head + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
+      '<div class="study-workspace"><main class="workspace-main learn-main"><div class="study-panel"><div class="panel-heading"><h3>回忆与背诵</h3><span class="muted">点击遮盖的单词可单独查看</span></div>' + revealBtns + ansHtml + '</div></main>' +
+      '<aside class="workspace-side" aria-label="录音与复盘">' + recRow + noteSection(q) + '</aside></div></section>';
   }
   const bindLearn = function () {
     const q = Store.getQuestion(s.selectedId);
+    const prep = $('#prepareFromLearn'); if (prep) prep.addEventListener('click', () => openPrepare(q.id));
+    const release = $('#releaseMic'); if (release) release.addEventListener('click', () => { releaseMic(); render(); });
+    const download = $('#downloadRec'); if (download) download.addEventListener('click', downloadRecording);
     $all('[data-rev]').forEach(b => b.addEventListener('click', () => { s.learnReveal = b.getAttribute('data-rev'); render(); }));
+    // 点击被掩盖的单词切换显示/隐藏
+    $all('.word-toggle').forEach(function (el) { el.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (this.getAttribute('data-revealed') === '1') {
+        this.textContent = '_'.repeat(Math.min(this.getAttribute('data-word').length, 18));
+        this.removeAttribute('data-revealed');
+      } else {
+        this.textContent = this.getAttribute('data-word');
+        this.setAttribute('data-revealed', '1');
+      }
+    }); });
     const rb = $('#recBtn'); if (rb) rb.addEventListener('click', () => { if (s.recording) stopRec(); else startRec(); });
     // 原生 audio 进度条：载入后显示总时长
     const au = $('#recAudio');
     if (au) au.addEventListener('loadedmetadata', () => { const d = $('#recDur'); if (d) d.textContent = '时长 ' + fmtTime(au.duration * 1000); });
-    // 保存笔记（学习模式也可编辑，不影响答案/录音）
-    $all('[data-act="saveNote"]').forEach(b => b.addEventListener('click', () => {
-      const ta = $('#noteInput'); if (!ta) return;
-      Store.saveNote(s.selectedId, { note: ta.value });
-      const tip = $('#noteSaved'); if (tip) tip.textContent = '已保存 ' + new Date().toLocaleTimeString();
-    }));
     bindPractice(q);
   };
 
+  const bindRandom = function () {
+    $all('[data-rev]').forEach(b => b.addEventListener('click', () => { s.learnReveal = b.getAttribute('data-rev'); render(); }));
+    $all('.word-toggle').forEach(function (el) { el.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (this.getAttribute('data-revealed') === '1') {
+        this.textContent = '_'.repeat(Math.min(this.getAttribute('data-word').length, 18));
+        this.removeAttribute('data-revealed');
+      } else {
+        this.textContent = this.getAttribute('data-word');
+        this.setAttribute('data-revealed', '1');
+      }
+    }); });
+    bindPractice({ id: s.randomId });
+    const nb = $('#nextRandomBtn'); if (nb) nb.addEventListener('click', () => goRandom());
+  };
+
   async function startRec() {
+    if (recPending || s.recording) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
-      alert('当前环境不支持录音（需通过 localhost 或 https 访问，并使用支持 MediaRecorder 的浏览器）。');
+      alert('当前环境不支持录音，请使用支持录音的 Chrome / Edge，并检查页面访问方式。');
       return;
     }
+    const owner = currentViewKey(), generation = ++recGeneration;
+    recEncoding = false;
+    recPending = true;
+    render();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recChunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
-      mediaRecorder.onstop = () => {
+      if (!micStream || !micStream.getAudioTracks().some(track => track.readyState === 'live')) {
+        releaseMic();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (generation !== recGeneration || owner !== currentViewKey()) { stream.getTracks().forEach(track => track.stop()); return; }
+        micStream = stream;
+      }
+      micStream.getAudioTracks().forEach(track => { track.enabled = true; });
+      const chunks = [];
+      const recorder = new MediaRecorder(micStream);
+      mediaRecorder = recorder;
+      recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        if (generation !== recGeneration || owner !== currentViewKey()) return;
         if (recTimer) { clearInterval(recTimer); recTimer = null; }
+        if (micStream) micStream.getAudioTracks().forEach(track => { track.enabled = false; });
         s.recording = false;
-        const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
         if (recBlobUrl) URL.revokeObjectURL(recBlobUrl);
-        recBlobUrl = URL.createObjectURL(blob);
-        stream.getTracks().forEach(t => t.stop());
+        resetMp3(); recBlob = blob.size ? blob : null;
+        recBlobUrl = blob.size ? URL.createObjectURL(blob) : null;
         render();
       };
-      mediaRecorder.start();
-      s.recording = true; render();
-      // 录音计时（mm:ss）
+      recorder.onerror = () => {
+        if (generation !== recGeneration) return;
+        stopRecIfActive(); render(); toast('录音中断，请检查麦克风后重试');
+      };
+      recorder.start();
+      recPending = false;
+      s.recording = true;
       recStartTs = Date.now();
-      if (recTimer) clearInterval(recTimer);
+      render();
       recTimer = setInterval(() => {
         const el = document.getElementById('recTime');
         if (el) el.textContent = fmtTime(Date.now() - recStartTs);
       }, 200);
     } catch (e) {
-      alert('无法开始录音：' + e.message + '（请检查麦克风权限）');
+      if (generation !== recGeneration || owner !== currentViewKey()) return;
+      recPending = false; releaseMic(); render();
+      const reason = e.name === 'NotAllowedError' ? '麦克风访问未获允许。请在浏览器的网站权限中允许麦克风后重试。'
+        : e.name === 'NotFoundError' ? '未找到麦克风，请连接设备后重试。'
+        : e.name === 'NotReadableError' ? '麦克风暂时不可用，请检查是否被其他程序独占。' : e.message;
+      alert('无法开始录音：' + reason);
     }
   }
   function stopRec() {
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-    s.recording = false;
+    if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+    // onstop creates the playback URL; keep the disabled stream for this practice page.
+  }
+  async function downloadRecording() {
+    if (!recBlob || recEncoding) return;
+    const generation = recGeneration, blob = recBlob;
+    const filename = RecordingExport.filename(Store.getQuestion(s.selectedId));
+    const current = () => generation === recGeneration && blob === recBlob;
+    recEncoding = true;
+    const updateButton = () => {
+      const button = $('#downloadRec');
+      if (button) { button.disabled = recEncoding; button.textContent = recEncoding ? '正在转换 MP3…' : '下载 MP3'; }
+    };
+    updateButton();
+    try {
+      if (!recMp3Url) {
+        const mp3 = await RecordingExport.toMp3(blob, current);
+        if (!current()) return;
+        recMp3Url = URL.createObjectURL(mp3);
+      }
+      if (!current()) return;
+      const link = document.createElement('a');
+      link.href = recMp3Url; link.download = filename;
+      document.body.appendChild(link); link.click(); link.remove();
+    } catch (e) {
+      if (current() && e.name !== 'AbortError') toast('MP3 转换失败：' + e.message + '，可重试下载');
+    } finally { if (current()) { recEncoding = false; updateButton(); } }
   }
 
   /* ============================ 视图：设置 ============================ */
@@ -1313,6 +1502,11 @@ const UI = (function () {
       '<section class="view settings-view">' +
         '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button><h2>设置</h2></div>' +
         '<div class="form settings">' +
+          '<section class="theme-section"><div class="section-kicker">MAKE IT YOUR SPACE</div><h3>适合你的学习氛围</h3><p class="muted">主题只改变外观，题库、答案与学习进度始终保留。</p>' +
+          '<div class="theme-gallery">' + Themes.list().map(theme => '<button type="button" class="theme-card" data-theme-choice="' + theme.id + '" aria-pressed="' + ((st.appearance || {}).theme === theme.id) + '">' +
+            '<span class="theme-sample" style="background:' + theme.swatches[0] + ';color:' + (theme.tokens['--ink'] || theme.swatches[1]) + '"><span>Aa</span><i style="background:' + theme.swatches[1] + '"></i><i style="background:' + theme.swatches[2] + '"></i></span>' +
+            '<b>' + esc(theme.name) + '</b><span class="theme-description">' + esc(theme.description) + '</span><span class="theme-check">' + ((st.appearance || {}).theme === theme.id ? '正在使用 ✓' : '使用主题 →') + '</span></button>').join('') + '</div>' +
+          '<label class="chk"><input id="quietMotion" type="checkbox"' + ((st.appearance || {}).reducedMotion ? ' checked' : '') + '> 安静模式 · 减少动画与浮动效果</label></section><hr>' +
           '<div class="form-group"><label>发音口音</label>' +
             '<select id="accentSel">' +
               '<option value="en-GB"' + (st.accent === 'en-GB' ? ' selected' : '') + '>英音 (en-GB)</option>' +
@@ -1354,8 +1548,6 @@ const UI = (function () {
               '<button type="button" class="sm" id="abDownload">⬇ 下载备份文件</button>' +
             '</div>' +
             '<div id="abStatus" class="muted sm">' + (st.autoBackup.lastAt ? '上次备份：' + new Date(st.autoBackup.lastAt).toLocaleString() : '尚未备份') + '</div>' +
-            '<div class="muted sm">每到达间隔，自动把「题库+设置+我的答案+笔记」写入所选文件夹，仅保留最近 6 个版本。' +
-              '需通过 localhost 或 https 用 <b>Chrome / Edge</b> 打开才能写盘（Firefox / Safari 及直接双击 file:// 不支持，可用「下载备份文件」手动导出）。</div>' +
           '</div>' +
           '<hr>' +
           '<div class="form-group"><label>导出个人数据</label>' +
@@ -1366,11 +1558,11 @@ const UI = (function () {
               '<label class="chk"><input type="radio" name="expScope" value="qas"> 题库 + 答案 + 设置</label>' +
             '</div>' +
             '<div class="exp-user">' +
-              '<label>导出答案所属用户</label>' +
+              '<label>导出个人学习内容所属用户</label>' +
               '<select id="expUser">' + Store.getUsers().map(u => '<option value="' + esc(u.code) + '"' + (u.code === Store.getCurrentUser() ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select>' +
             '</div>' +
             '<div class="exp-user">' +
-              '<label>密码（可选 · 加密导出的答案，密码仅存 SHA-256 哈希用于校验，绝不保存明文）</label>' +
+              '<label>备份密码（可选 · 加密本次导出的全部内容，包括题库、设置和个人学习内容）</label>' +
               '<input id="expPwd" type="password" class="inline" placeholder="留空 = 不加密">' +
               '<input id="expPwd2" type="password" class="inline" placeholder="再次输入确认">' +
             '</div>' +
@@ -1389,21 +1581,6 @@ const UI = (function () {
           '<div class="form-group"><label>用户管理（答案按用户隔离）</label>' +
             '<div id="userList">' + userListHtml() + '</div>' +
             '<div class="muted sm">题库与设置所有用户共享；只有「答案」按用户隔离。切换/新增用户在顶部「用户」下拉也能操作。</div>' +
-          '</div>' +
-          '<div class="form-group"><label>使用说明</label>' +
-            '<div class="help">' +
-              '· 导入：可添加 Part 1/2/3 题目，设置「新旧」（本季新题/保留话题/必考话题）、「主题」（人物/地点/经历/事物 等）、「话题」（主题下细分，如 teachers），并打自定义标签；Part 2 可附带多个 Part 3 追问，子题继承父题的主题/话题/新旧。<br>' +
-              '· 题库可按 模块 / 新旧 / 主题 / 标签 筛选，并在搜索框按「话题名或题目名」检索当前筛选结果下的题目。<br>' +
-              '· 题库：每张卡片有「📚 准备」「🎯 学习」两个按钮，分别进入对应模式；顶栏「批量删除」可勾选多个卡片批量删除。<br>' +
-              '· 准备模式：编辑答案 → 选中文字标记为「关键词」→ 阅读背诵；支持语法检测与 AI 生成（接受/重写/微调）；右上角「✎ 编辑题目」可修改题目本身（部分/新旧/主题/话题/标签）。<br>' +
-              '· 学习模式：答案默认掩盖，可切换「显示关键词 / 全部掩盖 / 显示全部」自测；可录音并回放自己的发音（带计时与进度条，不保存）。<br>' +
-              '· 笔记：准备与学习模式下均可「📝 我的笔记」记录个人内容（思路、生词、易错点等），<b>按用户隔离</b>、可随时编辑、不发音，并随答案一起导出/导入。<br>' +
-              '· 发音：题目与答案均可一键朗读，朗读中再次点击同一按钮可停止（打断）；口音在设置或顶栏切换；使用浏览器内置语音（离线可用，取决于系统语音包）。<br>' +
-              '· 联网可用 AI、语法检测与云语音；断网时本地题库、背诵、遮盖练习、离线 TTS 仍可正常使用。<br>' +
-              '· 顶栏「用户」下拉可切换用户：<b>答案按用户隔离</b>（每个人独立准备自己的答案），题库、设置、分类、标签为所有用户共享。可「＋」新增用户。<br>' +
-              '· 设置页可<b>按范围导出</b>：仅题库 / 题库+设置 / 题库+答案 / 题库+答案+设置；导出的答案可设密码（AES 加密，密码仅存哈希校验，绝不保存明文）。换设备后用同页「导入」恢复，不论哪种范围都可导入。<br>' +
-              '· 学习模式录音需通过 localhost 或 https 访问并授权麦克风（直接双击 file:// 打开会被浏览器拦截）；导出加密同理需安全上下文。' +
-            '</div>' +
           '</div>' +
         '</div>' +
       '</section>';
@@ -1425,7 +1602,7 @@ const UI = (function () {
 
     // 题库文件夹默认状态
     $all('input[name="folderMode"]').forEach(r => r.addEventListener('change', () => {
-      if (r.checked) { Store.updateSettings({ folderMode: r.value }); s.topicCollapsed = {}; render(); }
+      if (r.checked) { Store.updateSettings({ folderMode: r.value }); s.topicCollapsed = Object.create(null); render(); }
     }));
 
     // 自动备份
@@ -1446,7 +1623,7 @@ const UI = (function () {
       } catch (e) { alert('选择文件夹失败：' + e.message); }
     });
     const abNow = $('#abNow'); if (abNow) abNow.addEventListener('click', async () => {
-      if (!fsaAvailable()) { alert('当前浏览器不支持直接写盘备份。请用 Chrome/Edge 通过 localhost 或 https 打开，或使用「下载备份文件」。'); return; }
+      if (!desktopBackupAvailable() && !fsaAvailable()) { alert('当前浏览器不支持直接写盘备份。请用 Chrome/Edge 通过 localhost 或 https 打开，或使用「下载备份文件」。'); return; }
       try { await writeBackup(); toast('已备份'); refreshBackupStatus(); }
       catch (e) { alert('备份失败：' + e.message); }
     });
@@ -1458,6 +1635,7 @@ const UI = (function () {
         a.href = URL.createObjectURL(blob);
         a.download = 'ielts_corpus_backup_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json';
         a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         toast('已下载备份文件');
       } catch (e) { alert('下载失败：' + e.message); }
     });
@@ -1469,18 +1647,19 @@ const UI = (function () {
       const userCode = ($('#expUser') ? $('#expUser').value : '') || Store.getCurrentUser();
       const pwd = ($('#expPwd') ? $('#expPwd').value : '');
       const pwd2 = ($('#expPwd2') ? $('#expPwd2').value : '');
-      if (includeAnswers && pwd && pwd !== pwd2) { alert('两次输入的密码不一致'); return; }
+      if ((pwd || pwd2) && pwd !== pwd2) { alert('两次输入的密码不一致'); return; }
       try {
         const text = await Store.exportData({
           questions: true, settings: includeSettings, answers: includeAnswers,
-          userCode: userCode, password: includeAnswers ? pwd : ''
+          userCode: userCode, password: pwd
         });
         const blob = new Blob([text], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = 'ielts_corpus_' + (includeAnswers ? userCode + '_' : '') + new Date().toISOString().slice(0, 10) + '.json';
         a.click();
-        toast('已导出' + (includeAnswers ? '（用户 ' + userCode + (pwd ? ' · 已加密' : '') + '）' : '（仅题库）'));
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast('已导出' + (pwd ? '（整个备份已加密）' : '（未加密）'));
       } catch (e) { alert('导出失败：' + e.message); }
     });
     const im = $('#importBtn'); if (im) im.addEventListener('click', () => $('#importFile').click());
@@ -1496,6 +1675,7 @@ const UI = (function () {
             if (password === null) { iff.value = ''; return; }
           }
           await Store.applyImport(r.result, password);
+          startAutoBackup();
           toast('导入成功' + (info.userCode ? '（已切到用户 ' + info.userCode + '）' : ''));
           render();
         } catch (e) { alert('导入失败：' + e.message); }
@@ -1533,47 +1713,139 @@ const UI = (function () {
   }
 
   /* --------------------------- 答案渲染/遮盖 --------------------------- */
+  function markdownHtml(text) {
+    return DOMPurify.sanitize(marked.parse(String(text || ''), { gfm: true, breaks: true }), {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ['img', 'video', 'audio', 'style', 'input'],
+      FORBID_ATTR: ['style', 'id', 'name']
+    });
+  }
+  function markdownPreview(inputId, text) {
+    return '<details class="markdown-preview" open><summary>Markdown 实时预览</summary>' +
+      '<div class="markdown-body" data-preview="' + inputId + '">' + markdownHtml(text) + '</div></details>';
+  }
+  function bindMarkdownEditors() {
+    const userCode = Store.getCurrentUser(), questionId = s.selectedId;
+    ['ansInput', 'noteInput'].forEach(id => {
+      const input = $('#' + id), preview = $('[data-preview="' + id + '"]');
+      if (input && preview) {
+        let composing = false;
+        const saveInput = () => {
+          preview.innerHTML = markdownHtml(input.value);
+          if (composing || !questionId) return;
+          try {
+            if (id === 'ansInput') Store.saveAnswer(questionId, { answer: input.value }, userCode);
+            else Store.saveNote(questionId, { note: input.value }, userCode);
+            const status = id === 'ansInput' ? $('#answerSaved') : $('#noteSaved');
+            if (status) status.textContent = '已自动保存';
+          } catch (e) {
+            const status = id === 'ansInput' ? $('#answerSaved') : $('#noteSaved');
+            if (status) { status.textContent = '未保存 · 请立即导出备份'; status.classList.add('err-msg'); }
+            toast(e.message);
+          }
+        };
+        input.addEventListener('compositionstart', () => { composing = true; });
+        input.addEventListener('compositionend', () => { composing = false; saveInput(); });
+        input.addEventListener('input', saveInput);
+        input.addEventListener('blur', saveInput);
+      }
+    });
+  }
+  function markdownText(text) {
+    const doc = document.createElement('div');
+    doc.innerHTML = markdownHtml(text);
+    doc.querySelectorAll('br').forEach(el => el.replaceWith(document.createTextNode('\n')));
+    doc.querySelectorAll('td,th').forEach(el => el.appendChild(document.createTextNode(' ')));
+    doc.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,tr').forEach(el => el.appendChild(document.createTextNode('\n')));
+    return doc.textContent.trim();
+  }
   function renderAnswer(text, keywords, reveal) {
     if (!text || !text.trim()) return '<p class="muted">（暂无答案）</p>';
-    return text.split('\n').map(line => '<p>' + maskLine(line, keywords, reveal) + '</p>').join('');
+    const doc = document.createElement('div');
+    doc.className = 'markdown-body';
+    doc.innerHTML = markdownHtml(text);
+    if (reveal !== 'all') {
+      const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      nodes.forEach(node => {
+        const span = document.createElement('span');
+        span.innerHTML = maskLine(node.textContent, keywords, reveal);
+        node.replaceWith(span);
+      });
+      // Keep formatting, but conceal link destinations while practicing.
+      doc.querySelectorAll('a').forEach(link => link.removeAttribute('href'));
+    }
+    return doc.outerHTML;
   }
   function maskLine(line, keywords, reveal) {
-    if (reveal === 'all') return esc(line);
-    if (reveal === 'cover' || !keywords || !keywords.length) {
-      return line.replace(/[A-Za-z0-9']+/g, m => '<span class="masked">' + '_'.repeat(Math.min(m.length, 18)) + '</span>');
+    function cover(text) {
+      const parts = text.split(/([A-Za-z0-9']+)/g);
+      return parts.map((part, index) => index % 2
+        ? '<span class="word-toggle" data-word="' + esc(part) + '">' + '_'.repeat(Math.min(part.length, 18)) + '</span>'
+        : esc(part)).join('');
     }
-    // 显示关键词，其余掩盖
-    const escaped = (keywords || []).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    let re;
-    try { re = new RegExp('(' + escaped.join('|') + ')', 'gi'); }
-    catch (e) { re = null; }
-    if (!re) return line.replace(/[A-Za-z0-9']+/g, m => '<span class="masked">' + '_'.repeat(Math.min(m.length, 18)) + '</span>');
-    const parts = line.split(re);
-    return parts.map(p => {
-      if (keywords.some(k => k.toLowerCase() === p.toLowerCase()))
-        return '<span class="kw">' + esc(p) + '</span>';
-      return p.replace(/[A-Za-z0-9']+/g, m => '<span class="masked">' + '_'.repeat(Math.min(m.length, 18)) + '</span>');
-    }).join('');
+    if (reveal === 'all') return esc(line);
+    if (reveal === 'cover' || !keywords || !keywords.length) return cover(line);
+    const escaped = keywords.filter(Boolean).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!escaped.length) return cover(line);
+    const re = new RegExp('(' + escaped.sort((a, b) => b.length - a.length).join('|') + ')', 'gi');
+    return line.split(re).map(part => keywords.some(k => k.toLowerCase() === part.toLowerCase())
+      ? '<span class="kw">' + esc(part) + '</span>' : cover(part)).join('');
   }
 
   /* ------------------------------ 绑定表 ------------------------------ */
-  const bind = { library: bindLibrary, import: bindImport, prepare: bindPrepare, learn: bindLearn, settings: bindSettings };
+  const bind = { library: bindLibrary, import: bindImport, prepare: bindPrepare, learn: bindLearn, random: bindRandom, settings: bindSettings };
 
   /* ------------------------------ 模态框 ------------------------------ */
+  function openHelp() {
+    const chapters = [
+      ['开始使用与题库', '在题库中按 Part、新旧、主题、标签或练习进度筛选，搜索题目与话题。点击话题标题展开；批量管理可选题删除或导出。添加题目支持 Part 1/2/3，Part 2 可关联多个 Part 3。'],
+      ['准备答案', '点击编辑答案输入 Markdown，输入时自动保存并实时预览。选中文字可标记为关键词；个人素材用于记录真实经历、立场、细节和词汇。阅读模式可朗读、检测语法或使用 AI 生成、重写及微调答案。AI 需在设置中配置接口和 API Key；AI 和语法检测需联网。'],
+      ['学习与掌握程度', '学习模式默认遮盖答案，可显示关键词或全部内容，也可点击单个遮盖词查看。题目卡片中的“这次练得怎么样？”记录掌握程度与练习次数；回题库可按进度筛选复习。准备与学习可直接相互切换。'],
+      ['我的笔记与 Markdown', '笔记默认显示排版后的正文。点击标题旁的编辑可输入 Markdown 并实时预览，点击保存返回阅读。编辑过程自动保存，按用户隔离，随答案导出。支持标题、粗体、列表、引用、表格、链接和代码；预览不加载外部图片。'],
+      ['录音、权限与 MP3', '首次录音需允许麦克风；同一练习页重复录音复用连接，停止时暂停采集，也可主动断开。切换题目、用户、页面或关闭页面会释放麦克风并清除临时录音。先下载再离开即可保留音频。下载在本地转换为 MP3，Part 1/3 用去标点后的题目名，Part 2 用话题名。浏览器决定是否保留授权，直接打开 HTML 后重新进入可能再次询问，可检查网站权限；部分能力需要 localhost 或 HTTPS。'],
+      ['朗读、主题与用户', '题目和答案可朗读，再次点击同一朗读按钮可停止。顶栏可切换英美口音、主题与用户；设置中可调整语速、目标分数和减少动效。题库与设置共享，答案、关键词、素材、进度及笔记按用户隔离。'],
+      ['导出、导入与加密', '题库包含题目、分类、标签与 P2/P3 关联；答案包含所选用户的正文、关键词、素材、进度及笔记，不含录音或 AI 对话历史；设置包含 AI API Key 等配置。设置导出密码会加密本次选择的所有内容，留空导出明文。兼容旧 JSON 和旧版答案加密备份；新整包加密文件需用新版读取。密码无法找回。'],
+      ['备份与本地数据', '数据保存在当前浏览器和访问地址对应的本地存储，清理浏览器或换地址前请导出。自动备份需选择文件夹并授权，在支持的 Chrome/Edge 环境中按间隔写入，保留最近六份。自动备份和下载备份文件为明文快照，导出区密码只作用于导出按钮生成的文件。文件夹权限不会随 JSON 迁移。']
+    ];
+    openModal('使用说明书', '<div class="user-manual"><p class="muted">从准备到开口，把每一道题练成自己的答案。</p>' + chapters.map(([title, body], i) => '<details' + (i === 0 ? ' open' : '') + '><summary>' + title + '</summary><p>' + body + '</p></details>').join('') + '</div>');
+  }
+  let modalFocus = null;
   function openModal(title, bodyHtml) {
     closeModal();
     const overlay = document.createElement('div');
+    modalFocus = document.activeElement;
     overlay.className = 'modal-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', title);
     overlay.innerHTML =
       '<div class="modal-box">' +
         '<div class="modal-head"><span>' + title + '</span><button class="modal-x" data-close>×</button></div>' +
         '<div class="modal-body">' + bodyHtml + '</div>' +
       '</div>';
     document.body.appendChild(overlay);
+    document.body.classList.add('modal-open');
+    overlay.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); closeModal(); }
+      if (e.key === 'Tab') {
+        const items = $all('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href], [tabindex="0"]', overlay).filter(el => el.getClientRects().length);
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+    setTimeout(() => { const first = overlay.querySelector('input, button'); if (first && overlay.isConnected) first.focus(); }, 0);
     overlay.addEventListener('click', e => { if (e.target === overlay || e.target.hasAttribute('data-close')) closeModal(); });
     return overlay;
   }
-  function closeModal() { const m = document.querySelector('.modal-overlay'); if (m) m.remove(); }
+  function closeModal() {
+    const modal = document.querySelector('.modal-overlay');
+    if (modal) { modal.dispatchEvent(new Event('modal-cancel')); modal.remove(); }
+    document.body.classList.remove('modal-open');
+    if (modalFocus && modalFocus.isConnected) modalFocus.focus();
+  }
 
   // 导入加密备份时弹出密码框，返回密码字符串或 null（取消）
   function promptPassword() {
@@ -1584,7 +1856,9 @@ const UI = (function () {
         '<div class="form-actions" style="margin-top:12px"><button class="primary sm" data-ok>确定</button><button class="ghost sm" data-cancel>取消</button></div>');
       const inp = ov.querySelector('#pwdInput');
       setTimeout(() => { if (inp) inp.focus(); }, 30);
-      const done = v => { closeModal(); resolve(v); };
+      let settled = false;
+      const done = v => { if (settled) return; settled = true; resolve(v); closeModal(); };
+      ov.addEventListener('modal-cancel', () => { if (!settled) { settled = true; resolve(null); } });
       ov.querySelector('[data-ok]').addEventListener('click', () => done(inp.value));
       ov.querySelector('[data-cancel]').addEventListener('click', () => done(null));
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') done(inp.value); });
@@ -1599,15 +1873,14 @@ const UI = (function () {
         '<input id="nuCode" class="inline" placeholder="如 alice" style="width:100%">' +
         '<label style="margin-top:8px">昵称（可选）</label>' +
         '<input id="nuName" class="inline" placeholder="如 Alice" style="width:100%">' +
-        '<label style="margin-top:8px">密码（可选 · 导出答案时用于加密；留空则不加密）</label>' +
-        '<input id="nuPwd" type="password" class="inline" placeholder="留空 = 无密码" style="width:100%">' +
         '<div class="form-actions" style="margin-top:12px"><button class="primary sm" data-ok>创建</button><button class="ghost sm" data-cancel>取消</button></div>');
-      const code = ov.querySelector('#nuCode'), name = ov.querySelector('#nuName'), pwd = ov.querySelector('#nuPwd');
+      ov.addEventListener('modal-cancel', () => resolve(null));
+      const code = ov.querySelector('#nuCode'), name = ov.querySelector('#nuName');
       ov.querySelector('[data-ok]').addEventListener('click', async () => {
         const c = code.value.trim();
         if (!c) { alert('用户编码不能为空'); return; }
         try {
-          await Store.addUser(c, name.value.trim(), pwd.value);
+          await Store.addUser(c, name.value.trim());
           Store.setCurrentUser(c);
           closeModal(); toast('已创建并切换到用户：' + c); render();
           resolve(true);
@@ -1622,6 +1895,11 @@ const UI = (function () {
   // 桌面版（Electron）通过预加载脚本暴露的 window.electronAPI 走原生写盘；
   // 浏览器版走 File System Access API（Chrome/Edge + localhost/https）。不支持的浏览器用「下载备份文件」兜底。
   function desktopBackupAvailable() { return !!(window.electronAPI && window.electronAPI.backupSupported); }
+  function downloadJSON(text, filename) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   function fsaAvailable() { return !!(window.showDirectoryPicker); }
   let autoBackupTimer = null;
   const BACKUP_PREFIX = 'ielts-corpus-backup-';
@@ -1709,12 +1987,13 @@ const UI = (function () {
     const cfg = Store.getSettings().autoBackup;
     if (!cfg.enabled) return;
     const ms = Math.max(1, cfg.intervalMin || 5) * 60000;
-    autoBackupTimer = setInterval(() => { writeBackup().catch(() => {}); }, ms);
+    autoBackupTimer = setInterval(() => { writeBackup().then(refreshBackupStatus).catch(e => { const status = $('#abStatus'); if (status) status.textContent = '备份失败：' + e.message; toast('自动备份未完成：' + e.message); }); }, ms);
   }
 
   function init() {
     document.documentElement.classList.add('motion-ready');
     bindAmbientMotion();
+    window.addEventListener('corpus-storage-error', e => toast(e.detail));
     window.addEventListener('online', () => render());
     window.addEventListener('offline', () => render());
     loadBackupDir().then(startAutoBackup); // 恢复上次选择的备份文件夹并启动定时器
