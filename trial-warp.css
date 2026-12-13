@@ -1,0 +1,41 @@
+/* Each faction receives its own material, silhouette and ornament rhythm. */
+html[data-theme="trial-khorne"] .library-view>.library-hero { border-radius:4px; border:2px solid #b28448; background:repeating-linear-gradient(130deg,#c96c3a06 0 2px,transparent 2px 12px),radial-gradient(ellipse at 80% 25%,#842e2855,transparent 65%),#34191c; box-shadow:inset 0 0 0 5px #231215,inset 0 0 0 6px #b1844544,0 16px 40px #0005; }
+html[data-theme="trial-khorne"] :is(.toolbar,.folder-head,.card,.qblock,.answer-read,.note-block) { border:1px solid #97613f; border-radius:4px; background:linear-gradient(125deg,#321c1d,#281518); box-shadow:inset 0 2px #be7b4122,0 4px 0 #160e11; }
+html[data-theme="trial-khorne"] .study-summary>div { border-radius:3px; border-top:3px solid #b57445; background:linear-gradient(145deg,#442222,#29181a); }
+html[data-theme="trial-khorne"] .folder-head { border-left:6px solid #aa4937; }
+html[data-theme="trial-khorne"] .primary { border-radius:3px; background:linear-gradient(#d8b274,#b88644); color:#28171a; box-shadow:inset 0 1px #fff3,0 3px 0 #5b3425; }
+html[data-theme="trial-khorne"] .trial-seal { border-radius:3px; border:3px double #b4864b; rotate:0deg; }
+html[data-theme="trial-tzeentch"] .library-view>.library-hero { border-radius:50px 8px 50px 8px; background:radial-gradient(ellipse at 80% 30%,#5a408b44,transparent 60%),linear-gradient(130deg,#171f3b,#213b54); border:1px solid #70b5bf99; box-shadow:inset 0 0 45px #70b4be0b,0 18px 50px #050d2055; }
+html[data-theme="trial-tzeentch"] :is(.toolbar,.folder-head,.card) { border-color:#7593bb66; border-radius:18px 5px 18px 5px; background:linear-gradient(115deg,#1a2540,#23213d); }
+html[data-theme="trial-tzeentch"] .study-summary>div { border-top:2px solid #9e88cb; border-bottom:2px solid #67aeb6; border-radius:18px 4px 18px 4px; }
+html[data-theme="trial-tzeentch"] .primary { background:linear-gradient(120deg,#85d4d6,#b7a8dd); color:#162c3d; border-radius:16px 4px 16px 4px; }
+html[data-theme="trial-tzeentch"] .trial-seal { rotate:45deg; border-radius:12px; background:#71cbd915; }
+html[data-theme="trial-nurgle"] .library-view>.library-hero { border-radius:54px 26px 68px 24px; border:2px solid #8c9161; background:radial-gradient(ellipse at 82% 30%,#8d9c4c33,transparent 60%),repeating-radial-gradient(circle at 5% 90%,transparent 0 35px,#b3a06506 36px 38px),#2c3622; box-shadow:inset 0 -12px 35px #16231477,0 12px 34px #0004; }
+html[data-theme="trial-nurgle"] :is(.toolbar,.folder-head,.card,.qblock,.note-block) { border-radius:25px 16px 28px 18px; border-color:#92916477; background:linear-gradient(140deg,#333b27,#292e20); box-shadow:inset 0 2px #d0cd8320,0 5px 20px #0002; }
+html[data-theme="trial-nurgle"] .study-summary>div { border-radius:30px 20px 35px 19px; border-bottom:3px solid #9b8751; background:#323d27; }
+html[data-theme="trial-nurgle"] .primary { background:linear-gradient(#d0cd8a,#a4ab63); color:#26301c; border-radius:22px 16px 25px 16px; }
+html[data-theme="trial-nurgle"] .trial-seal { border-radius:50%; border:3px double #b6b471; rotate:0deg; }
+html[data-theme="trial-slaanesh"] .library-view>.library-hero { border-radius:80px 80px 22px 22px; border:1px solid #c89bb780; background:repeating-linear-gradient(94deg,#b88eb807 0 1px,transparent 1px 13px),radial-gradient(ellipse at 80% 35%,#966eab33,transparent 65%),#352039; box-shadow:inset 0 0 0 5px #28172d,inset 0 0 0 6px #a97fa655,0 14px 45px #0004; }
+html[data-theme="trial-slaanesh"] :is(.toolbar,.folder-head,.card) { border-radius:25px 25px 9px 9px; border-color:#b78caa70; background:linear-gradient(130deg,#36213c,#2e1c32); box-shadow:inset 0 1px #e1c1d51c,0 6px 25px #0002; }
+html[data-theme="trial-slaanesh"] .study-summary>div { border-radius:35px 35px 9px 9px; border-top:3px double #c49eb7; }
+html[data-theme="trial-slaanesh"] .primary { background:linear-gradient(115deg,#e5bbd0,#b79acd); color:#35213c; border-radius:24px; }
+html[data-theme="trial-slaanesh"] .trial-seal { border-radius:50% 50% 8px 8px; border:3px double #cba0c0; rotate:0deg; }
+html[data-theme="trial-emperor"] .library-view>.library-hero { border-radius:8px; border:2px solid #bea061; background:radial-gradient(ellipse at 80% 24%,#dec57b26,transparent 65%),repeating-linear-gradient(90deg,#d2af6206 0 1px,transparent 1px 28px),#2b2926; box-shadow:inset 0 0 0 5px #1a1c21,inset 0 0 0 6px #bda15c66,0 16px 40px #0004; }
+html[data-theme="trial-emperor"] :is(.toolbar,.folder-head,.card,.qblock,.answer-read,.note-block) { border-radius:7px; border:1px solid #ac925e77; background:linear-gradient(120deg,#302d27,#25262b); box-shadow:inset 0 1px #f0d79a22,0 5px 22px #0003; }
+html[data-theme="trial-emperor"] .folder-head { border-left:5px solid #c3a062; }
+html[data-theme="trial-emperor"] .study-summary>div { border-radius:5px; border-top:3px double #d4b16d; background:linear-gradient(130deg,#3b3226,#28272a); }
+html[data-theme="trial-emperor"] .primary { border-radius:5px; background:linear-gradient(#edd5a0,#bd9a55); color:#30271d; box-shadow:inset 0 1px #fff7,0 3px 0 #665132; }
+html[data-theme="trial-emperor"] .trial-seal { border-radius:5px; border:3px double #d6ba7c; rotate:0deg; }
+.warp-embers { animation:warp-embers calc(12s * var(--motion-factor,1)) ease-in-out infinite; }
+.warp-slow-orbit { transform-origin:300px 203px; animation:warp-orbit calc(45s * var(--motion-factor,1)) linear infinite; }
+.warp-pages,.warp-eye { animation:warp-hover calc(13s * var(--motion-factor,1)) ease-in-out infinite; }
+.warp-garden-bubbles,.warp-flies { animation:warp-embers calc(15s * var(--motion-factor,1)) ease-in-out infinite; }
+.warp-masks { animation:warp-hover calc(16s * var(--motion-factor,1)) ease-in-out infinite; }
+.warp-jewels,.warp-halo,.warp-sacred-flame { animation:warp-radiance calc(9s * var(--motion-factor,1)) ease-in-out infinite; }
+@keyframes warp-embers { 50% { translate:0 -7px; opacity:.55; } }
+@keyframes warp-orbit { to { rotate:360deg; } }
+@keyframes warp-hover { 50% { translate:0 -4px; } }
+@keyframes warp-radiance { 50% { opacity:.55; } }
+html.quiet-motion :is(.warp-embers,.warp-slow-orbit,.warp-pages,.warp-eye,.warp-garden-bubbles,.warp-flies,.warp-masks,.warp-jewels,.warp-halo,.warp-sacred-flame) { animation:none!important; }
+@media(prefers-reduced-motion:reduce) { .trial-scene * { animation:none!important; } }
+@media(max-width:700px) { html[data-theme="trial-slaanesh"] .library-view>.library-hero { border-radius:40px 40px 15px 15px; } }

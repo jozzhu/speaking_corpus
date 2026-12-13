@@ -17,6 +17,14 @@ const UI = (function () {
     learnReveal: 'cover',     // cover | keyword | all
     materialCollapsed: true, // 准备页「个性化素材」板块是否折叠（仅留顶栏）
     noteEditingKey: null,
+    notePages: Object.create(null),
+    settingsTab: 'ai',
+    promptPart: '1',
+    promptNode: null,
+    moreThemes: false,
+    themeSearch: '',
+    themeCategory: 'all',
+    practiceQueue: [],
     recording: false,        // 学习模式录音状态
     selectMode: false,        // 题库批量选择模式
     selected: {},             // 批量选择：id -> true
@@ -95,12 +103,24 @@ const UI = (function () {
   // 笔记区块：与答案逻辑一致（按用户隔离、随答案导出），但可在准备/学习两处编辑，且不发音
   function noteSection(q) {
     const n = Store.getNote(q.id);
-    const note = n ? n.note : '';
+    const pages = (n ? n.note : '').split('\n\n<!-- IELTS-NOTE-PAGE -->\n\n');
+    const key = Store.getCurrentUser() + ':' + q.id;
+    const page = s.notePages[key] = Math.min(s.notePages[key] || 0, pages.length - 1);
+    const note = pages[page];
     const editing = s.noteEditingKey === currentViewKey();
     return '<div class="note-block">' +
       '<div class="note-heading"><b>📝 我的笔记</b><button class="ghost sm" data-note-edit>' + (editing ? '保存' : '编辑') + '</button></div>' +
-      (editing ? '<textarea id="noteInput" class="note-area" rows="6" placeholder="用 Markdown 记录思路、表达与复盘…">' + esc(note) + '</textarea>' + markdownPreview('noteInput', note) + '<span id="noteSaved" class="muted sm">自动保存已开启</span>'
-        : '<div class="markdown-body note-reading">' + (note.trim() ? markdownHtml(note) : '<p class="muted">还没有笔记，点击编辑开始记录。</p>') + '</div>') + '</div>';
+      '<div class="note-content">' + (editing ? '<textarea id="noteInput" class="note-area" rows="6" placeholder="用 Markdown 记录思路、表达与复盘…">' + esc(note) + '</textarea>' + markdownPreview('noteInput', note) + '<span id="noteSaved" class="muted sm">自动保存已开启</span>'
+        : '<div class="markdown-body note-reading">' + (note.trim() ? markdownHtml(note) : '<p class="muted">还没有笔记，点击编辑开始记录。</p>') + '</div>') + '</div>' +
+      '<div class="note-pagination"><button class="sm" aria-label="上一页笔记" data-note-page="-1"' + (page === 0 ? ' disabled' : '') + '>‹</button><span aria-live="polite">第 ' + (page + 1) + ' / ' + pages.length + ' 页</span><button class="sm" aria-label="下一页笔记" data-note-page="1"' + (page === pages.length - 1 ? ' disabled' : '') + '>›</button><button class="sm" data-note-add>＋ 新页</button>' + '<button class="sm note-delete" data-note-delete title="删除当前笔记页，保留其他页">删除此页</button>' + (editing ? '<button class="sm" data-note-split title="从输入光标处拆成两页">在光标处分页</button>' : '') + '</div></div>';
+  }
+
+  function saveNotePage(questionId, value, userCode) {
+    const key = (userCode || Store.getCurrentUser()) + ':' + questionId;
+    const old = Store.getNote(questionId, userCode);
+    const pages = (old ? old.note : '').split('\n\n<!-- IELTS-NOTE-PAGE -->\n\n');
+    pages[Math.min(s.notePages[key] || 0, pages.length - 1)] = value;
+    Store.saveNote(questionId, { note: pages.join('\n\n<!-- IELTS-NOTE-PAGE -->\n\n') }, userCode);
   }
 
   // 个人素材区块（4 个输入框 + 自动保存 + 目标分数提示）；AI 据素材共创时作为"不可违背的事实"
@@ -179,19 +199,22 @@ const UI = (function () {
             '</select>' +
             '<button id="addUserBtn" class="ghost sm" title="新增用户（隔离答案）">＋</button>' +
           '</span>' +
-          '<label class="theme-quick"><span class="sr-only">界面主题</span><select id="themeQuick" aria-label="界面主题">' + Themes.list().map(theme => '<option value="' + theme.id + '"' + ((st.appearance || {}).theme === theme.id ? ' selected' : '') + '>' + esc(theme.name) + '</option>').join('') + '</select></label>' +
+          themeQuickHtml(st) +
           '<button id="helpBtn" class="ghost help-icon" aria-label="使用说明" title="使用说明"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5C9 3 5 3 2 4v15c3-1 7-1 10 1 3-2 7-2 10-1V4c-3-1-7-1-10 1Zm0 0v15"/><path d="M5 8h4M5 12h4M15 8h4M15 12h4"/></svg></button>' +
+          '<button id="settingsBtn" class="ghost help-icon" aria-label="设置" title="设置"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/></svg></button>' +
           '<button id="accentBtn" class="ghost" title="切换英音/美音">' + accentLabel + '</button>' +
         '</div>' +
       '</header>' + (Store.getStorageError() ? '<div class="storage-alert" role="alert">' + esc(Store.getStorageError()) + ' <button id="recoverStorage" class="sm">导出恢复文件</button></div>' : '') + inner;
   }
 
   function bindCommon() {
+    $('#settingsBtn').addEventListener('click', () => go('settings'));
+    const settingsBack = $('#settingsBack'); if (settingsBack) settingsBack.addEventListener('click', returnFromSettings);
     const help = $('#helpBtn'); if (help) help.addEventListener('click', openHelp);
     const noteEdit = $('[data-note-edit]'); if (noteEdit) noteEdit.addEventListener('click', () => {
       const input = $('#noteInput');
       if (input) {
-        try { Store.saveNote(s.selectedId, { note: input.value }); s.noteEditingKey = null; }
+        try { saveNotePage(s.selectedId, input.value); s.noteEditingKey = null; }
         catch (e) { toast('笔记未保存：' + e.message); return; }
       }
       else s.noteEditingKey = currentViewKey();
@@ -199,9 +222,20 @@ const UI = (function () {
       if ($('#noteInput')) $('#noteInput').focus();
     });
     const quick = $('#themeQuick');
-    if (quick) quick.addEventListener('change', () => { Store.updateSettings({ appearance: { theme: quick.value } }); Themes.sync(); render(); });
+    const trigger = $('#themeQuickTrigger'); if(trigger) trigger.addEventListener('click',()=>{
+      if(document.querySelector('.theme-dropdown')) {closeLayoutPopover();return;}
+      const items=coreThemeIds.map(id=>Themes.get(id)), active=Themes.get(Store.getSettings().appearance.theme);
+      if(active&&!coreThemeIds.includes(active.id)&&!TrialThemes.has(active.id))items.push(active);
+      const menu=openLayoutPopover(trigger,'<div class="theme-dropdown-items">'+items.map(t=>'<button class="theme-menu-option" data-menu-theme="'+t.id+'"><i style="background:'+t.swatches[1]+'"></i><span>'+esc(t.name)+'</span>'+(active&&active.id===t.id?'✓':'')+'</button>').join('')+'<button class="theme-menu-option" data-menu-more>更多主题与交互 →</button></div>');
+      menu.classList.add('theme-dropdown');
+      $all('[data-menu-theme]',menu).forEach(b=>b.addEventListener('click',()=>{closeLayoutPopover();Appearance.changeTheme(b.dataset.menuTheme,render);}));
+      $('[data-menu-more]',menu).addEventListener('click',()=>{closeLayoutPopover();s.settingsTab='appearance';s.moreThemes=true;if(s.view==='settings')render();else go('settings');requestAnimationFrame(()=>$('#moreThemes').scrollIntoView({block:'start',behavior:'smooth'}));});
+      Appearance.panel(menu);
+      const firstOption = $('[data-menu-theme]',menu); if(firstOption) firstOption.focus();
+    });
+    if (quick) quick.addEventListener('change', () => { if (quick.value === 'more') { s.settingsTab = 'appearance'; s.moreThemes = true; if(s.view==='settings')render();else go('settings'); requestAnimationFrame(() => { const more = $('#moreThemes'); if (more) more.scrollIntoView({block:'start',behavior:'smooth'}); }); } else Appearance.changeTheme(quick.value, render); });
     $all('[data-theme-choice]').forEach(button => button.addEventListener('click', () => {
-      Store.updateSettings({ appearance: { theme: button.getAttribute('data-theme-choice') } }); render();
+      Appearance.changeTheme(button.getAttribute('data-theme-choice'), render);
     }));
     const quiet = $('#quietMotion');
     if (quiet) quiet.addEventListener('change', () => { Store.updateSettings({ appearance: { reducedMotion: quiet.checked } }); render(); });
@@ -239,6 +273,10 @@ const UI = (function () {
 
   /* ------------------------------ 渲染入口 ------------------------------ */
   function render() {
+    $all('.settings-category:not([hidden])').forEach(el=>scrollPositions.set('settings-category:'+el.dataset.category,el.scrollTop));
+    SelectMenus.close();
+    closeLayoutPopover();
+    if (workspaceObserver) { workspaceObserver.disconnect(); workspaceObserver = null; }
     Themes.sync();
     const app = document.getElementById('app');
     if (lastViewKey) scrollPositions.set(lastViewKey, window.scrollY);
@@ -250,6 +288,7 @@ const UI = (function () {
       s.aiState = 'idle'; s.aiResult = ''; s.aiChat = []; s.aiBusy = false;
       aiGeneration++;
     }
+    if (pendingSettingsRestore) { Object.assign(s, pendingSettingsRestore); pendingSettingsRestore = null; }
     s._tts = [];
     let inner = '';
     if (s.view === 'library') inner = viewLibrary();
@@ -265,7 +304,11 @@ const UI = (function () {
     bindCommon();
     bindMarkdownEditors();
     if (bind[s.view]) bind[s.view]();
+    bindWorkspace();
     applyDynamicEffects(viewChanged);
+    Appearance.refresh(viewChanged); TrialThemes.bind();
+    SelectMenus.refresh(); RangeControls.refresh();
+    $all('.settings-category').forEach(el=>el.scrollTop=scrollPositions.get('settings-category:'+el.dataset.category)||0);
     lastViewKey = viewKey;
     window.scrollTo({ top: scrollY, left: 0, behavior: 'instant' });
     document.body.classList.toggle('is-scrolled', window.scrollY > 18);
@@ -348,9 +391,10 @@ const UI = (function () {
   function bindAmbientMotion() {
     const updateScrolled = () => document.body.classList.toggle('is-scrolled', window.scrollY > 18);
     window.addEventListener('scroll', updateScrolled, { passive: true }); updateScrolled();
-    if (reduceMotion() || !(window.matchMedia && window.matchMedia('(pointer: fine)').matches)) return;
+    if (!(window.matchMedia && window.matchMedia('(pointer: fine)').matches)) return;
     let frame = null, x = window.innerWidth / 2, y = 120;
     window.addEventListener('pointermove', event => {
+      if (reduceMotion() || document.documentElement.dataset.mouseStyle === 'off') return;
       x = event.clientX; y = event.clientY;
       if (frame) return;
       frame = requestAnimationFrame(() => {
@@ -361,15 +405,137 @@ const UI = (function () {
     }, { passive: true });
   }
 
+  let settingsOrigin = null, pendingSettingsRestore = null, settingsOriginUser = null;
+  function returnFromSettings() {
+    const origin = settingsOrigin || { view: 'library' };
+    settingsOrigin = null;
+    s.view = origin.view;
+    s.editId = origin.editId || null;
+    pendingSettingsRestore = settingsOriginUser === Store.getCurrentUser() ? origin : { view: origin.view, editId: origin.editId || null, selectedId: origin.selectedId, prepareMode: 'reading', learnReveal: 'cover', noteEditingKey: null };
+    render();
+  }
   function go(view) {
+    if (view === 'settings') {
+      if (s.view === 'settings') return;
+      if (s.view === 'import') captureImportDraft();
+      settingsOrigin = {};
+      settingsOriginUser = Store.getCurrentUser();
+      ['view', 'editId', 'selectedId', 'prepareMode', 'learnReveal', 'noteEditingKey', 'aiState', 'aiResult', 'aiChat', 'randomId'].forEach(key => { settingsOrigin[key] = s[key]; });
+      if (settingsOrigin.aiState === 'loading') settingsOrigin.aiState = 'idle';
+      s.view = 'settings'; render(); return;
+    }
     stopRecIfActive();
     s.view = view;
     s.editId = null;
     s.aiState = 'idle'; s.aiResult = ''; s.aiChat = [];
     render();
   }
-  function openPrepare(id) { s.view = 'prepare'; s.selectedId = id; s.prepareMode = 'reading'; render(); }
-  function openLearn(id) { s.view = 'learn'; s.selectedId = id; s.learnReveal = 'cover'; render(); }
+  function capturePracticeQueue(id) {
+    if (!['prepare', 'learn'].includes(s.view) || !s.practiceQueue.includes(id)) {
+      s.practiceQueue = groupByTopic(applyFilters(Store.getQuestions())).flatMap(g => g.items.map(q => q.id));
+    }
+  }
+  function openPrepare(id) { capturePracticeQueue(id); s.view = 'prepare'; s.selectedId = id; s.prepareMode = 'reading'; render(); }
+  function openLearn(id) { capturePracticeQueue(id); s.view = 'learn'; s.selectedId = id; s.learnReveal = 'cover'; render(); }
+
+  let workspaceObserver = null, navigationObserver = null;
+  function questionNavigation(q) {
+    const queue = s.practiceQueue.map(id => Store.getQuestion(id)).filter(Boolean);
+    const index = queue.findIndex(item => item.id === q.id);
+    return '<nav class="question-navigation" aria-label="按筛选结果切题">' + [-1, 1].map(dir => {
+      const target = index < 0 ? null : queue[index + dir];
+      const topicChanged = target && (target.topic || '').trim() !== (q.topic || '').trim();
+      const label = !target ? (dir < 0 ? '已是第一题' : '已是最后一题') : topicChanged ? (dir < 0 ? '上一话题' : '下一话题') : (dir < 0 ? '上一题' : '下一题');
+      return '<button class="question-step" data-question-step="' + dir + '"' + (!target ? ' disabled' : ' data-target="' + esc(target.id) + '"') + ' title="' + esc(target ? target.title : label) + '"><span class="step-arrow" aria-hidden="true">' + (dir < 0 ? '←' : '→') + '</span><span class="step-copy"><b>' + label + '</b><small>' + esc(target ? (topicChanged ? target.topic || '未分类' : target.title) : '当前筛选范围') + '</small></span></button>';
+    }).join('') + '</nav>';
+  }
+  function layoutButton() { return '<button class="sm" data-layout>⚙ 调整布局</button>'; }
+  function workspaceLayout() {
+    const raw = Store.getSettings().workspaceLayout || {};
+    const clamp = (value, min, max, fallback) => Math.max(min, Math.min(max, Number(value) || fallback));
+    return { width: clamp(raw.width, 50, 78, 68), height: clamp(raw.height, 360, 1000, 560), split: clamp(raw.split, 20, 65, 35) };
+  }
+  function applyWorkspaceLayout() {
+    const workspace = $('.study-workspace'); if (!workspace) return;
+    const layout = workspaceLayout();
+    workspace.style.setProperty('--answer-width', layout.width + '%');
+    workspace.style.setProperty('--reading-height', layout.height + 'px');
+    workspace.style.setProperty('--support-share', layout.split / 100);
+  }
+  let layoutCleanup = null;
+  function closeLayoutPopover() { if (layoutCleanup) { layoutCleanup(); layoutCleanup = null; } }
+  function openLayoutPopover(anchor, content) {
+    closeLayoutPopover();
+    const panel = document.createElement('section'); panel.className = 'layout-popover'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '调整练习布局');
+    panel.innerHTML = '<div class="note-heading"><b>调整布局</b><button class="ghost sm modal-x" aria-label="关闭布局调整">×</button></div>' + content;
+    document.body.appendChild(panel); anchor.setAttribute('aria-expanded', 'true');
+    const position = () => {
+      const rect = anchor.getBoundingClientRect();
+      panel.style.left = Math.max(12, Math.min(innerWidth - panel.offsetWidth - 12, rect.right - panel.offsetWidth)) + 'px';
+      panel.style.top = Math.max(12, Math.min(innerHeight - panel.offsetHeight - 12, rect.bottom + 12)) + 'px';
+    };
+    const outside = event => { if (!panel.contains(event.target) && !anchor.contains(event.target)) closeLayoutPopover(); };
+    const escape = event => { if (event.key === 'Escape') { closeLayoutPopover(); anchor.focus(); } };
+    document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape); window.addEventListener('resize', position); window.addEventListener('scroll', position, true);
+    layoutCleanup = () => { panel.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
+    $('.modal-x', panel).addEventListener('click', closeLayoutPopover); position(); Appearance.panel(panel); RangeControls.refresh(panel); SelectMenus.enhance(panel); return panel;
+  }
+  function bindWorkspace() {
+    if (navigationObserver) navigationObserver.disconnect();
+    navigationObserver = new ResizeObserver(entries => document.documentElement.style.setProperty('--navigation-height', entries[0].target.getBoundingClientRect().height + 'px'));
+    navigationObserver.observe($('.topbar'));
+    const workspace = $('.study-workspace');
+    if (workspace) {
+      applyWorkspaceLayout();
+      const main = $('.workspace-main', workspace);
+      workspaceObserver = new ResizeObserver(() => workspace.style.setProperty('--answer-height', main.getBoundingClientRect().height + 'px'));
+      workspaceObserver.observe(main);
+    }
+    const layout = $('[data-layout]'); if (layout) layout.addEventListener('click', () => {
+      if (layoutCleanup) { closeLayoutPopover(); return; }
+      const values = workspaceLayout();
+      const ov = openLayoutPopover(layout, '<p class="muted sm">边调整边查看，修改自动保存。</p>' +
+        [['width', '答案宽度', 50, 78, '%'], ['height', '阅读区最小高度', 360, 1000, 'px'], ['split', '右侧上方卡片占比', 20, 65, '%']].map(([key, label, min, max, unit]) => '<label class="layout-control">' + label + ' <output data-layout-value="' + key + '">' + values[key] + unit + '</output><input type="range" data-layout-key="' + key + '" min="' + min + '" max="' + max + '" value="' + values[key] + '"></label>').join('') + '<button class="sm" data-layout-reset>恢复默认</button>');
+      $all('[data-layout-key]', ov).forEach(input => input.addEventListener('input', () => {
+        values[input.dataset.layoutKey] = Number(input.value);
+        try { Store.updateSettings({ workspaceLayout: values }); applyWorkspaceLayout(); } catch (e) { toast(e.message); }
+        $('[data-layout-value="' + input.dataset.layoutKey + '"]', ov).textContent = input.value + (input.dataset.layoutKey === 'height' ? 'px' : '%');
+      }));
+      $('[data-layout-reset]', ov).addEventListener('click', () => { Store.updateSettings({ workspaceLayout: {} }); applyWorkspaceLayout(); const defaults = workspaceLayout(); $all('[data-layout-key]', ov).forEach(input => { input.value = defaults[input.dataset.layoutKey]; $('[data-layout-value="' + input.dataset.layoutKey + '"]', ov).textContent = input.value + (input.dataset.layoutKey === 'height' ? 'px' : '%'); }); Object.assign(values, defaults); RangeControls.refresh(ov); });
+    });
+    $all('[data-question-step]').forEach(button => button.addEventListener('click', () => {
+      if (!button.dataset.target) return;
+      if (s.view === 'learn') openLearn(button.dataset.target); else openPrepare(button.dataset.target);
+    }));
+    $all('[data-note-page], [data-note-add], [data-note-split], [data-note-delete]').forEach(button => button.addEventListener('click', () => {
+      try {
+        const input = $('#noteInput'); if (input) { input.blur(); saveNotePage(s.selectedId, input.value); }
+        const key = Store.getCurrentUser() + ':' + s.selectedId;
+        if (button.hasAttribute('data-note-delete')) {
+          const note = Store.getNote(s.selectedId);
+          const pages = (note ? note.note : '').split('\n\n<!-- IELTS-NOTE-PAGE -->\n\n');
+          const page = Math.min(s.notePages[key] || 0, pages.length - 1);
+          if (pages[page].trim() && !confirm(pages.length === 1 ? '清空这页笔记？当前只有一页，清空后保留空白页。' : '删除第 ' + (page + 1) + ' 页笔记？其他页将保留。')) return;
+          pages.splice(page, 1);
+          if (!pages.length) pages.push('');
+          Store.saveNote(s.selectedId, { note: pages.join('\n\n<!-- IELTS-NOTE-PAGE -->\n\n') });
+          s.notePages[key] = Math.min(page, pages.length - 1);
+        } else if (button.hasAttribute('data-note-add') || button.hasAttribute('data-note-split')) {
+          const note = Store.getNote(s.selectedId);
+          const pages = (note ? note.note : '').split('\n\n<!-- IELTS-NOTE-PAGE -->\n\n');
+          const page = Math.min(s.notePages[key] || 0, pages.length - 1);
+          let next = '';
+          if (button.hasAttribute('data-note-split') && input) {
+            next = input.value.slice(input.selectionStart);
+            pages[page] = input.value.slice(0, input.selectionStart);
+          }
+          pages.splice(page + 1, 0, next); Store.saveNote(s.selectedId, { note: pages.join('\n\n<!-- IELTS-NOTE-PAGE -->\n\n') });
+          s.notePages[key] = page + 1; s.noteEditingKey = currentViewKey();
+        } else s.notePages[key] = (s.notePages[key] || 0) + Number(button.dataset.notePage);
+        render();
+      } catch (e) { toast('笔记未保存：' + e.message); }
+    }));
+  }
   // 离开当前视图时停止正在进行的录音（录音本身不保存）
   function stopRecIfActive() {
     recGeneration++;
@@ -392,7 +558,20 @@ const UI = (function () {
     micStream = null;
   }
   window.addEventListener('pagehide', stopRecIfActive);
+  let importOrigin = null, importOriginUser = null;
+  function returnFromImport() {
+    const origin = importOrigin || { view: 'library' };
+    importOrigin = null; s.view = origin.view; s.editId = null;
+    pendingSettingsRestore = importOriginUser === Store.getCurrentUser() ? origin : { view: origin.view, selectedId: origin.selectedId, prepareMode: 'reading', learnReveal: 'cover', noteEditingKey: null };
+    render();
+  }
+  function importReturnLabel() { return importOrigin && importOrigin.view === 'prepare' ? '准备模式' : importOrigin && importOrigin.view === 'learn' ? '学习模式' : importOrigin && importOrigin.view === 'random' ? '随机练习' : '题库'; }
   function goImport(editId) {
+    if (s.view !== 'import') {
+      importOrigin = {}; importOriginUser = Store.getCurrentUser();
+      ['view', 'selectedId', 'prepareMode', 'learnReveal', 'noteEditingKey', 'aiState', 'aiResult', 'aiChat', 'randomId'].forEach(key => { importOrigin[key] = s[key]; });
+      if (importOrigin.aiState === 'loading') importOrigin.aiState = 'idle';
+    }
     s.view = 'import'; s.editId = editId || null;
     s.importPart = editId ? Store.getQuestion(editId).part : 1;
     s.importDraft = null;
@@ -413,6 +592,11 @@ const UI = (function () {
     const night = '<svg class="theme-scene night-scene" viewBox="0 0 380 290"><ellipse cx="194" cy="263" rx="150" ry="10" fill="#060d1b"/><g class="lamp-glow"><path d="m266 70-81 170h164L292 70Z" fill="#f8d88b" opacity=".12"/><ellipse cx="264" cy="228" rx="81" ry="27" fill="#f8d88b" opacity=".12"/></g><circle class="night-star" cx="71" cy="51" r="3" fill="#eddbac"/><circle class="night-star star-two" cx="170" cy="30" r="2" fill="#eddbac"/><path d="M82 32a18 18 0 1 0 20 23A18 18 0 0 1 82 32" fill="#e5cf9b"/><g class="open-book"><path d="M45 198q50-22 106 0 55-22 104 0v52q-51-15-104 3-56-18-106-3Z" fill="#b89568" stroke="#c7aa80" stroke-width="2"/><path d="M49 188q48-20 102 3 51-23 100-3v51q-52-15-100 5-53-20-102-5Z" fill="#f2e7ce" stroke="#c7aa80" stroke-width="2"/><path d="M151 191v53M64 203q34-8 70 4m-70 9q34-7 70 5m33-14q34-12 68-6m-68 20q34-12 68-6" fill="none" stroke="#b99f7a" stroke-width="2"/><path class="book-page" d="M151 191q30-36 76-22l24 19q-49-20-100 3" fill="#fff6df" stroke="#c7aa80"/></g><path d="M296 247h44m-21 0V117l-38-41" stroke="#d2b685" stroke-width="6" fill="none" stroke-linecap="round"/><path d="m260 45 39 5 18 47h-79Z" fill="#e6c88d" stroke="#b99b62" stroke-width="3"/>' + speaker + '</svg>';
     const forest = '<svg class="theme-scene forest-scene" viewBox="0 0 380 290"><circle class="forest-sun" cx="276" cy="60" r="30" fill="#e9cd88"/><path d="M9 246q105-55 181-6 93-52 181 0v34H9Z" fill="#d3dfb9"/><g class="tree tree-back"><path d="m66 38-39 117h24l-28 49h86l-29-49h23Z" fill="#91ad83"/><path d="M66 149v102" stroke="#73836a" stroke-width="7"/></g><g class="tree tree-front"><path d="m130 17-48 127h27l-35 62h112l-34-62h25Z" fill="#486f4e"/><path d="M130 143v113" stroke="#586148" stroke-width="9"/></g><g class="tree tree-right"><path d="m323 74-32 86h17l-25 48h79l-25-48h18Z" fill="#6f9465"/><path d="M323 171v82" stroke="#687b55" stroke-width="7"/></g><path d="M192 278q-22-31 27-54l-11-15" fill="none" stroke="#eee5c9" stroke-width="19"/><g class="forest-leaf"><path d="M188 71q27-19 37-5-4 24-37 5" fill="#8fa768"/><path d="m188 71 29-4" stroke="#5d7f55" fill="none"/></g><g class="forest-leaf leaf-two"><path d="M43 117q25-13 31 1-10 21-31-1" fill="#a4b873"/></g>' + speaker + '</svg>';
     const id = (Store.getSettings().appearance || {}).theme;
+    const theme = Themes.get(id);
+    if (TrialThemes.has(id)) return TrialThemes.hero(id);
+    if (theme && !['glass','notion','organic','dark'].includes(theme.id)) {
+      return HeroScenes.render(theme,speaker);
+    }
     return '<div class="hero-art" aria-hidden="true">' + (id === 'dark' ? night : id === 'organic' ? forest : '<div class="hero-halo"></div><div class="hero-device"><span class="wave w1"></span><span class="wave w2"></span><span class="wave w3"></span><i></i></div><span class="float-chip chip-one">Speak</span><span class="float-chip chip-two">Refine</span>') + '</div>';
   }
   function viewLibrary() {
@@ -437,11 +621,11 @@ const UI = (function () {
       '<section class="view library-view">' +
         '<div class="library-hero">' +
           '<div class="hero-copy">' +
-            '<span class="eyebrow">YOUR PERSONAL SPEAKING STUDIO</span>' +
+            (TrialThemes.heading(Store.getSettings().appearance.theme) || ('<span class="eyebrow">YOUR PERSONAL SPEAKING STUDIO</span>' +
             '<h1>把每一道题，<br><em>练成自己的答案。</em></h1>' +
             '<p>' + (qs.length
               ? '从真实素材出发，持续准备、开口和复盘。你已掌握 ' + masteredCount + ' 题，完成度 ' + completion + '%。'
-              : '添加自己的题，或导入当季题库。从个人素材开始，形成真正说得出口的答案。') + '</p>' +
+              : '添加自己的题，或导入当季题库。从个人素材开始，形成真正说得出口的答案。') + '</p>')) +
           '</div>' +
           heroArt() +
         '</div>' +
@@ -464,7 +648,7 @@ const UI = (function () {
           '<div class="tool-actions"><div class="toolbar-secondary">' +
             '<button class="sm" data-act="toggleAllFolders">' + (allCollapsed ? '全部展开' : '全部收起') + '</button>' +
             '<button class="sm" data-act="toggleSelect">' + (s.selectMode ? '✓ 选择中' : '批量管理') + '</button>' +
-            '<button class="sm ghost" data-act="settings">⚙ 设置</button></div>' +
+            '</div>' +
             '<div class="toolbar-primary"><button class="sm" data-act="random">🎲 随机练习</button><button class="primary sm" data-act="new">+ 添加题目</button></div>' +
           '</div>' +
         '</div>' +
@@ -688,7 +872,7 @@ const UI = (function () {
 
     return '' +
       '<section class="view">' +
-        '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
+        '<div class="backbar"><button class="ghost" data-import-back>← 返回' + importReturnLabel() + '</button>' +
           '<h2>' + (edit ? '编辑题目' : '导入题目') + '</h2></div>' +
         '<form id="importForm" class="form">' +
           '<div class="form-group">' +
@@ -742,7 +926,7 @@ const UI = (function () {
           '</div>' +
           '<div class="form-actions">' +
             '<button type="submit" class="primary">' + (edit ? '保存修改' : '保存到题库') + '</button>' +
-            '<button type="button" class="ghost" data-nav="library">取消</button>' +
+            '<button type="button" class="ghost" data-import-back>取消</button>' +
           '</div>' +
         '</form>' +
       '</section>';
@@ -756,6 +940,7 @@ const UI = (function () {
       '<button type="button" class="sm danger p3del">×</button></div>';
   }
   const bindImport = function () {
+    $all('[data-import-back]').forEach(button => button.addEventListener('click', returnFromImport));
     const partSel = $('#partSel');
     if (partSel) partSel.addEventListener('change', () => {
       // 记住当前选择，按开关决定是否保留已填内容，再重渲染对应表单
@@ -869,7 +1054,7 @@ const UI = (function () {
       // 若是 P2 同步 P3；若改为非 P2，清理可能遗留的 P3 子题，避免孤儿数据
       if (part === 2) syncP3(s.editId);
       else Store.getP3Of(s.editId).forEach(c => Store.deleteQuestion(c.id));
-      toast('已保存'); go('library'); return;
+      toast('已保存'); returnFromImport(); return;
     }
 
     if (part === 3) {
@@ -935,7 +1120,7 @@ const UI = (function () {
     const head =
       '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
         '<h2>准备模式 · ' + partLabel(q.part) + '</h2>' +
-        '<div class="spacer"></div>' +
+        '<div class="spacer"></div>' + layoutButton() +
         '<button class="sm" data-open-learn="' + esc(q.id) + '">开始练习 →</button>' +
         '<button class="sm" data-act="editMeta" data-id="' + esc(q.id) + '">✎ 编辑题目</button>' +
         '<button class="sm ' + (s.prepareMode === 'edit' ? 'primary' : '') + '" data-act="toggleMode">' +
@@ -961,7 +1146,7 @@ const UI = (function () {
       body = readingBody(q);
     }
 
-    return '<section class="view prepare">' + head + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
+    return '<section class="view prepare">' + head + questionNavigation(q) + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
       '<div class="study-workspace"><main class="workspace-main">' + body + '</main>' +
       '<aside class="workspace-side" aria-label="素材与笔记">' + materialSection(q) + noteSection(q) + '</aside></div></section>';
   }
@@ -1013,12 +1198,13 @@ const UI = (function () {
 
   function aiPanelHtml(q) {
     if (s.aiState === 'loading') {
-      return '<div class="ai-panel"><div class="loading">AI 正在生成…</div></div>';
+      return '<div class="ai-panel"><div class="loading">AI 正在处理…启用分级模板时会先判断题型，再生成答案。</div></div>';
     }
     if (s.aiState === 'result') {
       return '' +
         '<div class="ai-panel">' +
           '<div class="sub">AI 生成结果（可修改后接受）：</div>' +
+          '<p class="muted sm">' + esc(aiRunSummary()) + '</p>' +
           '<textarea id="aiResult" rows="10" spellcheck="true" lang="en">' + esc(s.aiResult) + '</textarea>' +
           '<div class="form-actions">' +
             '<button type="button" class="primary sm" id="aiAccept">✓ 接受</button>' +
@@ -1204,7 +1390,7 @@ const UI = (function () {
   async function doGenerate(q, context) {
     const generation = ++aiGeneration, owner = currentViewKey();
     try {
-      const ans = await AI.generateAnswer(q, context, collectMaterials());
+      const ans = await AI.generateAnswer(q, context, collectMaterials(), { isCurrent: () => generation === aiGeneration && owner === currentViewKey() });
       if (generation !== aiGeneration || owner !== currentViewKey()) return;
       if (!ans) throw new Error('接口返回了空答案，请重试');
       s.aiResult = ans; s.aiState = 'result';
@@ -1216,9 +1402,7 @@ const UI = (function () {
     s.aiBusy = true;
     const button = $('#chatSend'); if (button) button.disabled = true;
     try {
-      const sys = Store.getSettings().ai.presetPrompt || 'You are an IELTS speaking coach.';
-      const msgs = [{ role: 'system', content: sys }].concat(s.aiChat);
-      const reply = await AI.chat(msgs);
+      const reply = await AI.contextualChat(q, s.aiChat, { isCurrent: () => generation === aiGeneration && owner === currentViewKey() });
       if (generation !== aiGeneration || owner !== currentViewKey()) return;
       s.aiChat.push({ role: 'assistant', content: reply });
     } catch (e) { if (generation !== aiGeneration || owner !== currentViewKey()) return; alert('对话失败：' + e.message); s.aiChat.pop(); }
@@ -1320,7 +1504,7 @@ const UI = (function () {
 
     const head =
       '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button>' +
-        '<h2>学习模式 · ' + partLabel(q.part) + '</h2><div class="spacer"></div><button class="sm" id="prepareFromLearn">✎ 去准备答案</button></div>';
+        '<h2>学习模式 · ' + partLabel(q.part) + '</h2><div class="spacer"></div>' + layoutButton() + '<button class="sm" id="prepareFromLearn">✎ 去准备答案</button></div>';
 
     const qblock =
       '<div class="qblock">' +
@@ -1351,7 +1535,7 @@ const UI = (function () {
         ttsBtn('朗读答案', markdownText(a.answer));
     }
 
-    return '<section class="view learn learn-view">' + head + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
+    return '<section class="view learn learn-view">' + head + questionNavigation(q) + qblock.slice(0, -6) + practiceRow(q) + '</div>' +
       '<div class="study-workspace"><main class="workspace-main learn-main"><div class="study-panel"><div class="panel-heading"><h3>回忆与背诵</h3><span class="muted">点击遮盖的单词可单独查看</span></div>' + revealBtns + ansHtml + '</div></main>' +
       '<aside class="workspace-side" aria-label="录音与复盘">' + recRow + noteSection(q) + '</aside></div></section>';
   }
@@ -1500,12 +1684,10 @@ const UI = (function () {
     const st = Store.getSettings();
     return '' +
       '<section class="view settings-view">' +
-        '<div class="backbar"><button class="ghost" data-nav="library">← 返回题库</button><h2>设置</h2></div>' +
+        '<div class="backbar"><button class="ghost" id="settingsBack">← 返回' + (settingsOrigin && settingsOrigin.view === 'prepare' ? '准备模式' : settingsOrigin && settingsOrigin.view === 'learn' ? '学习模式' : settingsOrigin && settingsOrigin.view === 'import' ? '题目编辑' : settingsOrigin && settingsOrigin.view === 'random' ? '随机练习' : '题库') + '</button><h2>设置</h2></div>' +
         '<div class="form settings">' +
           '<section class="theme-section"><div class="section-kicker">MAKE IT YOUR SPACE</div><h3>适合你的学习氛围</h3><p class="muted">主题只改变外观，题库、答案与学习进度始终保留。</p>' +
-          '<div class="theme-gallery">' + Themes.list().map(theme => '<button type="button" class="theme-card" data-theme-choice="' + theme.id + '" aria-pressed="' + ((st.appearance || {}).theme === theme.id) + '">' +
-            '<span class="theme-sample" style="background:' + theme.swatches[0] + ';color:' + (theme.tokens['--ink'] || theme.swatches[1]) + '"><span>Aa</span><i style="background:' + theme.swatches[1] + '"></i><i style="background:' + theme.swatches[2] + '"></i></span>' +
-            '<b>' + esc(theme.name) + '</b><span class="theme-description">' + esc(theme.description) + '</span><span class="theme-check">' + ((st.appearance || {}).theme === theme.id ? '正在使用 ✓' : '使用主题 →') + '</span></button>').join('') + '</div>' +
+          appearanceGallery(st) +
           '<label class="chk"><input id="quietMotion" type="checkbox"' + ((st.appearance || {}).reducedMotion ? ' checked' : '') + '> 安静模式 · 减少动画与浮动效果</label></section><hr>' +
           '<div class="form-group"><label>发音口音</label>' +
             '<select id="accentSel">' +
@@ -1585,7 +1767,51 @@ const UI = (function () {
         '</div>' +
       '</section>';
   }
+  const coreThemeIds = ['glass','notion','organic','dark'];
+  function themeQuickHtml(st) {
+    const current = Themes.get(st.appearance.theme);
+    const items = coreThemeIds.map(id => Themes.get(id));
+    if (current && !coreThemeIds.includes(current.id) && !TrialThemes.has(current.id)) items.push(current);
+    return '<div class="theme-quick"><button id="themeQuickTrigger" aria-label="切换界面主题" aria-haspopup="dialog" aria-expanded="false">' + esc(current?current.name:'澄光玻璃') + ' <span aria-hidden="true">⌄</span></button><select id="themeQuick" class="sr-only" tabindex="-1" aria-hidden="true">' + items.map(theme => '<option value="' + theme.id + '"' + (current && current.id === theme.id ? ' selected' : '') + '>' + esc(theme.name) + '</option>').join('') + '<option value="more">更多主题…</option></select></div>';
+  }
+  function themeChoice(theme, st) {
+    if(TrialThemes.has(theme.id)&&!TrialPortal.unlocked())return TrialPortal.lockedCard(theme);
+    if(TrialThemes.has(theme.id))return '<button type="button" class="theme-card portal-revealed-card" data-theme-choice="'+theme.id+'" aria-pressed="'+(st.appearance.theme===theme.id)+'"><img class="theme-sample" src="assets/theme-art/'+theme.id.replace('trial-','')+'-hero.webp" alt=""><b>'+esc(theme.name)+'</b><span class="theme-description">'+esc(theme.description)+'</span><span class="theme-check">'+(st.appearance.theme===theme.id?'正在使用 ✓':'进入世界 →')+'</span></button>';
+    return '<button type="button" class="theme-card" data-theme-choice="' + theme.id + '" aria-pressed="' + (st.appearance.theme === theme.id) + '"><span class="theme-sample" style="background:' + theme.swatches[0] + ';color:' + (theme.tokens['--ink'] || theme.swatches[1]) + ';border-radius:' + (theme.tokens['--radius-md'] || '12px') + ';font-family:' + (theme.family === 'technical' ? 'monospace' : theme.family === 'paper' ? 'Georgia,serif' : 'inherit') + '"><span>Aa</span><i style="background:' + theme.swatches[1] + '"></i><i style="background:' + theme.swatches[2] + '"></i></span><b>' + esc(theme.name) + '</b><span class="theme-description">' + esc(theme.description) + '</span><span class="theme-check">' + (st.appearance.theme === theme.id ? '正在使用 ✓' : '使用主题 →') + '</span></button>';
+  }
+  function appearanceGallery(st) {
+    const categories = [['all','全部风格'],['minimal','极简'],['modern','现代'],['retro','复古'],['expressive','表现力'],['layout','布局'],['hidden','异界档案馆']];
+    const options = (key, fallback) => '<select data-motion-setting="' + key + '">' + Appearance.choices[key].map(([id,label]) => '<option value="' + id + '"' + ((st.appearance[key] || fallback) === id ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>';
+    const extras = Themes.list().filter(t=>!coreThemeIds.includes(t.id));
+    return '<div class="theme-gallery">' + coreThemeIds.map(id=>themeChoice(Themes.get(id),st)).join('') + '</div>' +
+      '<div class="appearance-controls"><h4>默认鼠标交互</h4><p class="muted sm">选择适合自己的日常主题。特殊主题在展馆中陈列。</p><div class="tool-row"><button class="sm" data-mouse-style="auto">跟随主题</button><button class="sm" data-mouse-style="off">关闭鼠标效果</button><span class="muted sm">当前：' + esc(st.appearance.mouseStyle === 'off' ? '关闭' : !st.appearance.mouseStyle || st.appearance.mouseStyle === 'auto' ? '跟随主题' : (Appearance.presets.find(p=>p.id===st.appearance.mouseStyle)||{}).name || '跟随主题') + '</span></div><label class="layout-control">鼠标效果强度<input id="mouseIntensity" type="range" min="0.15" max="1" step="0.05" value="' + (st.appearance.mouseIntensity || .55) + '"></label><div class="mouse-preview-zone library-hero"><b>移动鼠标，试试当前效果</b><button class="sm">按钮反馈预览</button></div></div>' +
+      '<details class="theme-more" id="moreThemes"' + (s.moreThemes ? ' open' : '') + '><summary>更多主题与鼠标风格 · ' + extras.length + ' 个主题 / 17 种交互</summary>' + TrialPortal.category() + '<div class="theme-catalog-tools"><input id="themeCatalogSearch" placeholder="搜索名称或风格…" aria-label="搜索更多主题" value="' + esc(s.themeSearch) + '"><select id="themeCatalogCategory" aria-label="主题类别">' + categories.map(([id,name])=>'<option value="' + id + '"' + (s.themeCategory===id?' selected':'') + '>' + name + '</option>').join('') + '</select></div><div class="theme-catalog-count" id="themeCatalogCount"></div><div class="theme-gallery" id="themeCatalog">' + extras.map(t=>themeChoice(t,st)).join('') + '</div><h4>17 种鼠标交互风格</h4><div class="mouse-preset-grid">' + Appearance.presets.map(p=>'<button class="mouse-preset" data-mouse-style="' + p.id + '" aria-pressed="' + (st.appearance.mouseStyle===p.id) + '"><b>' + esc(p.name) + '</b><small>' + esc(p.description) + '</small></button>').join('') + '</div></details>' +
+      '<div class="appearance-controls"><h4>界面动效</h4><div class="appearance-control-grid"><label>切换主题' + options('themeMotion','fade') + '</label><label>页面进入' + options('pageMotion','rise') + '</label><label>展开／下拉菜单' + options('panelMotion','unfold') + '</label><label>按钮反馈' + options('buttonMotion','soft') + '</label></div><label class="layout-control motion-speed-control">界面动效速度<input id="motionSpeed" type="range" min="0.5" max="2" step="0.1" value="' + (st.appearance.motionSpeed || 1) + '"><span class="range-scale"><span>舒缓 · 0.5×</span><span>标准 · 1×</span><span>轻快 · 2×</span></span></label><div class="motion-preview-actions"><button class="sm" id="previewThemeMotion">预览主题过渡</button><button class="sm" id="previewDropdownMotion">预览下拉动效 ▾</button><button class="sm" id="resetAppearanceMotion">恢复默认动效</button></div><p class="muted sm">触屏设备停用鼠标跟随；安静模式及系统减少动画设置优先。筛选、选择框与气泡统一使用展开动效。速度同时调整主题切换、页面进入、菜单与按钮反馈；可随时预览。</p></div>';
+  }
+  function bindAppearanceSettings() {
+    const section = $('.theme-section'); if (!section) return;
+    const more = $('#moreThemes'); more.addEventListener('toggle',()=>{s.moreThemes=more.open; if(more.open) Appearance.panel($('#themeCatalog'));});
+    const filter = () => {
+      let count=0; $all('#themeCatalog [data-theme-choice]').forEach(button=>{
+        const theme=Themes.get(button.dataset.themeChoice);
+        const show=(!s.themeSearch || (theme.name+' '+theme.id+' '+theme.description).toLowerCase().includes(s.themeSearch.toLowerCase())) && (s.themeCategory==='all' || (s.themeCategory==='hidden'?TrialThemes.has(theme.id):s.themeCategory==='layout'?theme.type==='layout':theme.category===s.themeCategory));
+        button.hidden=!show; if(show)count++;
+      }); $('#themeCatalogCount').textContent='找到 '+count+' 个主题';
+    };
+    $('#themeCatalogSearch').addEventListener('input',e=>{s.themeSearch=e.target.value;filter();});
+    $('#themeCatalogCategory').addEventListener('change',e=>{s.themeCategory=e.target.value;filter();});filter();
+    $all('[data-mouse-style]',section).forEach(button=>button.addEventListener('click',()=>{Store.updateSettings({appearance:{mouseStyle:button.dataset.mouseStyle}});render();}));
+    $('#mouseIntensity').addEventListener('input',e=>{Store.updateSettings({appearance:{mouseIntensity:Number(e.target.value)}});Appearance.sync();});
+    $all('[data-motion-setting]',section).forEach(select=>select.addEventListener('change',()=>{Store.updateSettings({appearance:{[select.dataset.motionSetting]:select.value}});Appearance.sync();Appearance.panel(select.closest('label'));}));
+    $('#previewThemeMotion').addEventListener('click',()=>Appearance.changeTheme(Store.getSettings().appearance.theme,render));
+    $('#motionSpeed').addEventListener('input',e=>{Store.updateSettings({appearance:{motionSpeed:Number(e.target.value)}});Appearance.sync();});
+    $('#motionSpeed').addEventListener('change',()=>Appearance.panel($('.appearance-control-grid')));
+    $('#previewDropdownMotion').addEventListener('click',e=>{const bubble=openLayoutPopover(e.target,'<p>下拉菜单预览</p><button class="sm">选项一</button> <button class="sm">选项二</button>');Appearance.panel(bubble);});
+    $('#resetAppearanceMotion').addEventListener('click',()=>{Store.updateSettings({appearance:{mouseStyle:'auto',mouseIntensity:.55,motionSpeed:1,themeMotion:'fade',pageMotion:'rise',panelMotion:'unfold',buttonMotion:'soft'}});render();});
+  }
   const bindSettings = function () {
+    organizeSettings();
+    bindAppearanceSettings();
     const ac = $('#accentSel'); if (ac) ac.addEventListener('change', () => { Store.updateSettings({ accent: ac.value }); toast('口音已切换'); });
     const rr = $('#rateRange'); if (rr) rr.addEventListener('input', () => {
       Store.updateSettings({ rate: parseFloat(rr.value) });
@@ -1712,6 +1938,80 @@ const UI = (function () {
     toast('AI 设置已保存');
   }
 
+  function aiRunSummary() {
+    const report = AI.getLastRun(); if (!report) return '';
+    return '模板路径：' + (report.path.join(' → ') || '主提示词／通用模块') + ' · ' + report.calls + ' 次请求' +
+      (report.cached ? ' · 复用题型判断' : '') + (report.usageMissing ? ' · 接口未返回完整 token 用量' : ' · 输入 ' + report.input + ' / 输出 ' + report.output + ' token');
+  }
+
+  function organizeSettings() {
+    const form = $('.form.settings');
+    const groups = [
+      ['ai', 'AI 与提示词', ['aiEnabled']],
+      ['study', '学习偏好', ['accentSel', 'rateRange', 'targetBand', 'grammarOn', 'input[name="folderMode"]']],
+      ['appearance', '主题与外观', ['.theme-section']],
+      ['data', '备份与数据', ['abOn', 'exportBtn', 'importBtn']],
+      ['users', '用户管理', ['userList']]
+    ];
+    const nav = document.createElement('nav'); nav.className = 'settings-nav'; nav.setAttribute('aria-label', '设置分类');
+    const content = document.createElement('div'); content.className = 'settings-content';
+    groups.forEach(([key, title, selectors]) => {
+      const section = document.createElement('section'); section.className = 'settings-category'; section.dataset.category=key; section.hidden = s.settingsTab !== key;
+      selectors.forEach(selector => {
+        const el = form.querySelector(selector.startsWith('.') || selector.startsWith('input[') ? selector : '#' + selector);
+        if (el) section.appendChild(el.closest('.form-group, .theme-section'));
+      });
+      if (key === 'ai') {
+        const hint = document.createElement('p'); hint.className = 'muted'; hint.textContent = '主提示词始终使用。语料身份和 Part 模板均为可选，全部关闭时保持原有单次调用方式。设置自动保存。';
+        section.prepend(hint);
+        const promptLabel = section.querySelector('#aiPrompt').previousElementSibling; promptLabel.textContent = '主提示词（每次作答必需，支持 {targetBand}）';
+        const editor = document.createElement('div'); editor.className = 'prompt-studio'; section.appendChild(editor); renderPromptStudio(editor);
+      }
+      content.appendChild(section);
+      const button = document.createElement('button'); button.textContent = title; button.className = s.settingsTab === key ? 'primary' : 'ghost'; button.setAttribute('aria-pressed', String(s.settingsTab === key));
+      button.addEventListener('click', () => { s.settingsTab = key; render(); }); nav.appendChild(button);
+    });
+    form.replaceChildren(nav, content);
+  }
+  function renderPromptStudio(host) {
+    const config = Store.getSettings().ai;
+    const identities = Array.isArray(config.identities) ? config.identities : [];
+    const parts = config.partPrompts && typeof config.partPrompts === 'object' ? config.partPrompts : {};
+    const root = parts[s.promptPart] || { id: 'part-' + s.promptPart, name: 'Part ' + s.promptPart, enabled: false, prompt: '', rule: '', children: [] };
+    const nodes = [];
+    function visit(node, depth) { nodes.push({ node, depth }); (Array.isArray(node.children) ? node.children : []).forEach(child => visit(child, depth + 1)); }
+    visit(root, 0);
+    const selected = nodes.find(row => row.node.id === s.promptNode) || nodes[0]; s.promptNode = selected.node.id;
+    const save = () => Store.updateSettings({ ai: { identities, partPrompts: Object.assign({}, parts, { [s.promptPart]: root }) } });
+    const redraw = () => renderPromptStudio(host);
+    host.innerHTML = '<h3>语料身份与通用模块 · 可选</h3><p class="muted sm">每个模块独立启用，可填写身份背景、表达偏好或其他结构化要求。</p>' +
+      identities.map((n, i) => '<details class="identity-module"><summary>' + esc(n.name || '未命名模块') + (n.enabled ? ' · 已启用' : ' · 未启用') + '</summary><label class="chk"><input type="checkbox" data-identity="' + i + '" data-field="enabled"' + (n.enabled ? ' checked' : '') + '> 启用</label><label>名称<input data-identity="' + i + '" data-field="name" value="' + esc(n.name) + '"></label><label>内容<textarea rows="5" data-identity="' + i + '" data-field="prompt">' + esc(n.prompt) + '</textarea></label><button class="sm danger" data-remove-identity="' + i + '">删除模块</button></details>').join('') +
+      '<button class="sm" data-add-identity>＋ 通用模块</button><h3>Part 分级模板 · 可选</h3><div class="prompt-part-tabs">' + [1, 2, 3].map(p => '<button class="sm ' + (String(p) === s.promptPart ? 'primary' : '') + '" data-prompt-part="' + p + '">Part ' + p + '</button>').join('') + '</div>' +
+      '<div class="prompt-workspace"><nav class="prompt-tree" aria-label="提示词层级">' + nodes.map(({ node, depth }) => '<button class="' + (node === selected.node ? 'primary' : 'ghost') + '" style="padding-left:' + (12 + depth * 16) + 'px" data-prompt-select="' + esc(node.id) + '">' + esc(node.name || '未命名') + (node.enabled ? '' : ' · 关') + '</button>').join('') + '</nav><div class="prompt-node-editor">' +
+      '<label class="chk"><input type="checkbox" data-node-field="enabled"' + (selected.node.enabled ? ' checked' : '') + '> 启用' + (selected.depth === 0 ? '此 Part 的模板' : '此分支') + '</label>' +
+      '<label>名称<input data-node-field="name" value="' + esc(selected.node.name || '') + '"></label>' +
+      (selected.depth ? '<label>匹配说明 · 判断时发送<textarea rows="3" data-node-field="match" placeholder="什么样的题目应该选择这个分支？">' + esc(selected.node.match || '') + '</textarea></label>' : '') +
+      '<label>作答提示词／结构化模板 · 选中后使用<textarea rows="8" data-node-field="prompt" placeholder="支持自由文本、Markdown、XML 或 JSON 结构；此处不要求固定格式。">' + esc(selected.node.prompt || '') + '</textarea></label>' +
+      '<label>选择下级分支的判断规则 · 有子级时使用<textarea rows="4" data-node-field="rule" placeholder="例如：判断题目属于哪种题型，只选最合适的一种。">' + esc(selected.node.rule || '') + '</textarea></label>' +
+      '<div class="tool-row"><button class="sm" data-node-add>＋ 子级分支</button>' + (selected.depth ? '<button class="sm" data-node-sibling>＋ 同级分支</button><button class="sm" data-node-up>↑ 上移</button><button class="sm" data-node-down>↓ 下移</button><button class="sm danger" data-node-remove>删除分支</button>' : '') + '</div><p class="muted sm">每次判断只发送当前层的规则及所有启用分支的名称、匹配说明。未选中分支的详细模板不会发送。无匹配时仅使用已选路径；错误分支编号会停止生成。判断结果在本次会话内缓存。</p></div></div>' +
+      '<details class="prompt-preview"><summary>查看配置与最近调用</summary><pre>' + esc(JSON.stringify({ mainPrompt: config.presetPrompt, enabledModules: identities.filter(n => n.enabled).map(n => n.name), currentPartEnabled: root.enabled, recentCall: AI.getLastRun() || '尚无调用' }, null, 2)) + '</pre><button class="sm" data-clear-routing>清空题型判断缓存</button><p class="muted sm">calls 为实际请求次数，input/output 为接口返回的 token 用量；usageMissing 表示接口未提供完整用量。缓存命中时不再判断题型。</p></details>';
+    $all('[data-identity]', host).forEach(input => input.addEventListener('input', () => { const node = identities[Number(input.dataset.identity)]; node[input.dataset.field] = input.type === 'checkbox' ? input.checked : input.value; save(); input.closest('details').querySelector('summary').textContent = (node.name || '未命名模块') + (node.enabled ? ' · 已启用' : ' · 未启用'); }));
+    $all('[data-remove-identity]', host).forEach(b => b.addEventListener('click', () => { if (!confirm('删除此通用模块？')) return; identities.splice(Number(b.dataset.removeIdentity), 1); save(); redraw(); }));
+    $('[data-add-identity]', host).addEventListener('click', () => { identities.push({ id: crypto.randomUUID(), name: '新模块', enabled: false, prompt: '' }); save(); redraw(); });
+    $all('[data-prompt-part]', host).forEach(b => b.addEventListener('click', () => { s.promptPart = b.dataset.promptPart; s.promptNode = null; redraw(); }));
+    $all('[data-prompt-select]', host).forEach(b => b.addEventListener('click', () => { s.promptNode = b.dataset.promptSelect; redraw(); }));
+    $all('[data-node-field]', host).forEach(input => input.addEventListener('input', () => { selected.node[input.dataset.nodeField] = input.type === 'checkbox' ? input.checked : input.value; save(); const button = $all('[data-prompt-select]', host).find(b => b.dataset.promptSelect === selected.node.id); button.textContent = (selected.node.name || '未命名') + (selected.node.enabled ? '' : ' · 关'); }));
+    function add(parent) { if (selected.depth >= 19) { toast('最多支持 20 层'); return; } parent.children = parent.children || []; const node = { id: crypto.randomUUID(), name: '新分支', enabled: true, match: '', prompt: '', rule: '', children: [] }; parent.children.push(node); s.promptNode = node.id; save(); redraw(); }
+    $('[data-node-add]', host).addEventListener('click', () => add(selected.node));
+    if (selected.depth) {
+      const parent = nodes.find(row => (row.node.children || []).includes(selected.node)).node;
+      $('[data-node-sibling]', host).addEventListener('click', () => add(parent));
+      $('[data-node-remove]', host).addEventListener('click', () => { if (!confirm('删除此分支及全部下级？')) return; parent.children.splice(parent.children.indexOf(selected.node), 1); s.promptNode = parent.id; save(); redraw(); });
+      ['up', 'down'].forEach((dir, i) => $('[data-node-' + dir + ']', host).addEventListener('click', () => { const index = parent.children.indexOf(selected.node), next = index + (i ? 1 : -1); if (next < 0 || next >= parent.children.length) return; [parent.children[index], parent.children[next]] = [parent.children[next], parent.children[index]]; save(); redraw(); }));
+    }
+    $('[data-clear-routing]', host).addEventListener('click', () => { AI.clearRouteCache(); toast('已清空判断缓存'); });
+  }
+
   /* --------------------------- 答案渲染/遮盖 --------------------------- */
   function markdownHtml(text) {
     return DOMPurify.sanitize(marked.parse(String(text || ''), { gfm: true, breaks: true }), {
@@ -1731,11 +2031,12 @@ const UI = (function () {
       if (input && preview) {
         let composing = false;
         const saveInput = () => {
+          if (!input.isConnected) return;
           preview.innerHTML = markdownHtml(input.value);
           if (composing || !questionId) return;
           try {
             if (id === 'ansInput') Store.saveAnswer(questionId, { answer: input.value }, userCode);
-            else Store.saveNote(questionId, { note: input.value }, userCode);
+            else saveNotePage(questionId, input.value, userCode);
             const status = id === 'ansInput' ? $('#answerSaved') : $('#noteSaved');
             if (status) status.textContent = '已自动保存';
           } catch (e) {
@@ -1803,13 +2104,15 @@ const UI = (function () {
       ['开始使用与题库', '在题库中按 Part、新旧、主题、标签或练习进度筛选，搜索题目与话题。点击话题标题展开；批量管理可选题删除或导出。添加题目支持 Part 1/2/3，Part 2 可关联多个 Part 3。'],
       ['准备答案', '点击编辑答案输入 Markdown，输入时自动保存并实时预览。选中文字可标记为关键词；个人素材用于记录真实经历、立场、细节和词汇。阅读模式可朗读、检测语法或使用 AI 生成、重写及微调答案。AI 需在设置中配置接口和 API Key；AI 和语法检测需联网。'],
       ['学习与掌握程度', '学习模式默认遮盖答案，可显示关键词或全部内容，也可点击单个遮盖词查看。题目卡片中的“这次练得怎么样？”记录掌握程度与练习次数；回题库可按进度筛选复习。准备与学习可直接相互切换。'],
-      ['我的笔记与 Markdown', '笔记默认显示排版后的正文。点击标题旁的编辑可输入 Markdown 并实时预览，点击保存返回阅读。编辑过程自动保存，按用户隔离，随答案导出。支持标题、粗体、列表、引用、表格、链接和代码；预览不加载外部图片。'],
+      ['我的笔记与 Markdown', '笔记默认显示当前页排版后的正文。点击编辑可输入 Markdown 并实时预览，保存返回阅读。用上一页、下一页逐页翻看，新增页插入当前页后；编辑时可在输入光标处分页；“删除此页”仅删除当前页，最后一页会清空并保留空白页。长内容在卡片内部滚动。编辑自动保存，所有分页按用户隔离，随答案完整导出，旧版单页笔记可直接导入。支持标题、粗体、列表、引用、表格、链接和代码；预览不加载外部图片。'],
+      ['布局与顺序切题', '题库筛选工具栏始终保留在导航下方。准备与学习页的调整布局可设置答案宽度、阅读区最小高度和右侧上方卡片占比，自动记住设置，也可恢复默认；右侧卡片总高度以答案卡片为上限。上一题、下一题按进入时的筛选结果及题库话题分组顺序切换，跨话题时显示上一话题或下一话题，首尾按钮禁用。记录掌握程度后，本次练习顺序保持不变；回到题库后会重新应用筛选。'],
       ['录音、权限与 MP3', '首次录音需允许麦克风；同一练习页重复录音复用连接，停止时暂停采集，也可主动断开。切换题目、用户、页面或关闭页面会释放麦克风并清除临时录音。先下载再离开即可保留音频。下载在本地转换为 MP3，Part 1/3 用去标点后的题目名，Part 2 用话题名。浏览器决定是否保留授权，直接打开 HTML 后重新进入可能再次询问，可检查网站权限；部分能力需要 localhost 或 HTTPS。'],
       ['朗读、主题与用户', '题目和答案可朗读，再次点击同一朗读按钮可停止。顶栏可切换英美口音、主题与用户；设置中可调整语速、目标分数和减少动效。题库与设置共享，答案、关键词、素材、进度及笔记按用户隔离。'],
       ['导出、导入与加密', '题库包含题目、分类、标签与 P2/P3 关联；答案包含所选用户的正文、关键词、素材、进度及笔记，不含录音或 AI 对话历史；设置包含 AI API Key 等配置。设置导出密码会加密本次选择的所有内容，留空导出明文。兼容旧 JSON 和旧版答案加密备份；新整包加密文件需用新版读取。密码无法找回。'],
       ['备份与本地数据', '数据保存在当前浏览器和访问地址对应的本地存储，清理浏览器或换地址前请导出。自动备份需选择文件夹并授权，在支持的 Chrome/Edge 环境中按间隔写入，保留最近六份。自动备份和下载备份文件为明文快照，导出区密码只作用于导出按钮生成的文件。文件夹权限不会随 JSON 迁移。']
     ];
-    openModal('使用说明书', '<div class="user-manual"><p class="muted">从准备到开口，把每一道题练成自己的答案。</p>' + chapters.map(([title, body], i) => '<details' + (i === 0 ? ' open' : '') + '><summary>' + title + '</summary><p>' + body + '</p></details>').join('') + '</div>');
+    openModal('使用说明书', '<div class="user-manual"><p class="muted">从准备到开口，把每一道题练成自己的答案。</p>' + chapters.map(([title, body], i) => '<details><summary>' + title + '</summary><p>' + body + '</p>' + (title === '朗读、主题与用户' ? '<p class="manual-secret-clue">有些世界藏在字里行间：把说明书的每一章都打开，再轻轻合上，菜单也许会多出一扇门。</p>' : '') + '</details>').join('') + '</div>');
+    TrialPortal.manual(document.querySelector('.user-manual'));
   }
   let modalFocus = null;
   function openModal(title, bodyHtml) {
@@ -1836,11 +2139,14 @@ const UI = (function () {
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
+    Appearance.panel(overlay.querySelector('.modal-box'));
+    SelectMenus.enhance(overlay); RangeControls.refresh(overlay);
     setTimeout(() => { const first = overlay.querySelector('input, button'); if (first && overlay.isConnected) first.focus(); }, 0);
     overlay.addEventListener('click', e => { if (e.target === overlay || e.target.hasAttribute('data-close')) closeModal(); });
     return overlay;
   }
   function closeModal() {
+    SelectMenus.close();
     const modal = document.querySelector('.modal-overlay');
     if (modal) { modal.dispatchEvent(new Event('modal-cancel')); modal.remove(); }
     document.body.classList.remove('modal-open');
@@ -1996,6 +2302,7 @@ const UI = (function () {
     window.addEventListener('corpus-storage-error', e => toast(e.detail));
     window.addEventListener('online', () => render());
     window.addEventListener('offline', () => render());
+    document.addEventListener('trial-portal-unlocked', () => { if(s.view === 'settings'){render();modalFocus=$('#helpBtn');} });
     loadBackupDir().then(startAutoBackup); // 恢复上次选择的备份文件夹并启动定时器
     render();
   }

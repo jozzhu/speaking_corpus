@@ -18,6 +18,8 @@ const Store = (function () {
       baseUrl: 'https://api.openai.com/v1',
       apiKey: '',
       model: 'gpt-4o-mini',
+      identities: [],
+      partPrompts: {},
       presetPrompt:
         'You are an expert IELTS speaking examiner and coach. ' +
         'Given an IELTS speaking question, provide a natural, fluent sample answer ' +
@@ -47,6 +49,19 @@ const Store = (function () {
     result.rate = Math.max(.5, Math.min(2, Number(result.rate) || .95));
     result.profile.targetBand = Math.max(5, Math.min(9, Number(result.profile.targetBand) || 7.5));
     result.autoBackup.intervalMin = Math.max(1, Math.min(120, Number(result.autoBackup.intervalMin) || 5));
+    if (!Array.isArray(result.ai.identities)) throw new Error('AI 通用模块必须是数组');
+    if (!result.ai.partPrompts || typeof result.ai.partPrompts !== 'object' || Array.isArray(result.ai.partPrompts)) throw new Error('AI Part 模板格式不正确');
+    let promptCount = 0;
+    function validateNode(node, depth, ids) {
+      if (!node || typeof node !== 'object' || Array.isArray(node) || typeof node.id !== 'string' || !node.id || ids.has(node.id)) throw new Error('AI 提示词节点缺少唯一编号');
+      if (depth > 20 || ++promptCount > 500) throw new Error('AI 提示词最多 20 层、500 个节点');
+      ids.add(node.id);
+      ['name', 'match', 'prompt', 'rule'].forEach(key => { if (node[key] != null && typeof node[key] !== 'string') throw new Error('AI 提示词内容必须是文本'); });
+      if (node.children != null && !Array.isArray(node.children)) throw new Error('AI 子级分支必须是数组');
+      (node.children || []).forEach(child => validateNode(child, depth + 1, ids));
+    }
+    result.ai.identities.forEach(node => validateNode(node, 1, new Set()));
+    Object.keys(result.ai.partPrompts).forEach(part => validateNode(result.ai.partPrompts[part], 1, new Set()));
     return result;
   }
   function normalizeQuestion(raw) {
@@ -520,8 +535,8 @@ const TTS = (function () {
 /* -------------------------------- AI 模块 ------------------------------- */
 /* 兼容 OpenAI / 任意 OpenAI 兼容接口（如本地 Ollama、vLLM、第三方转发）。 */
 const AI = (function () {
-  async function chat(messages) {
-    const s = Store.getSettings().ai;
+  async function chat(messages, config, report) {
+    const s = config || Store.getSettings().ai;
     if (!s.apiKey) throw new Error('尚未配置 API Key，请到「设置」中填写。');
     const url = s.baseUrl.replace(/\/+$/, '') + '/chat/completions';
     const body = { model: s.model || 'gpt-4o-mini', messages, stream: false, temperature: 0.7 };
@@ -536,7 +551,66 @@ const AI = (function () {
       throw new Error(msg);
     }
     const data = await res.json();
+    if (report) {
+      report.calls++;
+      if (data.usage) { report.input += Number(data.usage.prompt_tokens) || 0; report.output += Number(data.usage.completion_tokens) || 0; }
+      else report.usageMissing = true;
+    }
     return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content || '').trim();
+  }
+
+  const routeCache = new Map();
+  let lastRun = null;
+  function enabledNodes(nodes) { return Array.isArray(nodes) ? nodes.filter(n => n && n.enabled !== false) : []; }
+  function routingShape(node) {
+    return { id: node.id, name: node.name, match: node.match, rule: node.rule, children: enabledNodes(node.children).map(routingShape) };
+  }
+  async function resolvePrompt(question, options) {
+    const st = JSON.parse(JSON.stringify(Store.getSettings())), config = st.ai;
+    const report = { calls: 0, input: 0, output: 0, usageMissing: false, path: [], cached: false };
+    let sys = config.presetPrompt || 'You are an expert IELTS speaking coach. Return only the answer.';
+    (config.identities || []).filter(n => n.enabled === true).forEach(n => { if (n.prompt) sys += '\n\n' + n.prompt; });
+    const root = (config.partPrompts || {})[question.part];
+    if (root && root.enabled === true) {
+      const key = JSON.stringify([question.part, question.title, config.baseUrl, config.model, routingShape(root)]);
+      let ids = routeCache.get(key);
+      if (ids) report.cached = true;
+      else {
+        ids = []; let node = root; let depth = 0;
+        while (enabledNodes(node.children).length) {
+          if (++depth > 20) throw new Error('提示词层级超过 20 层，请简化配置');
+          if (options && options.isCurrent && !options.isCurrent()) throw new Error('已取消');
+          const candidates = enabledNodes(node.children);
+          const answer = await chat([
+            { role: 'system', content: 'Classify the question. Follow the routing rule. Return ONLY the exact id of ONE candidate, or NONE if none matches.\n' + (node.rule || 'Choose the most suitable branch using its matching description.') },
+            { role: 'user', content: JSON.stringify({ part: question.part, question: question.title, candidates: candidates.map(n => ({ id: n.id, name: n.name || '', match: n.match || '' })) }) }
+          ], config, report);
+          const id = answer.trim().replace(/^```(?:\w+)?\s*|\s*```$/g, '').replace(/^"|"$/g, '').trim();
+          if (id === 'NONE') break;
+          node = candidates.find(n => n.id === id);
+          if (!node) throw new Error('AI 返回了无效的分支编号，未继续生成。请重试或完善匹配说明。');
+          ids.push(id);
+        }
+        routeCache.set(key, ids); if (routeCache.size > 100) routeCache.delete(routeCache.keys().next().value);
+      }
+      let node = root;
+      if (node.prompt) sys += '\n\n' + node.prompt;
+      for (const id of ids) {
+        node = enabledNodes(node.children).find(n => n.id === id);
+        if (!node) break;
+        report.path.push(node.name || node.id);
+        if (node.prompt) sys += '\n\n' + node.prompt;
+      }
+    }
+    sys = sys.replace(/\{targetBand\}/g, String((st.profile || {}).targetBand || 7.5));
+    return { sys, config, report };
+  }
+  async function contextualChat(question, messages, options) {
+    const ctx = await resolvePrompt(question, options);
+    if (options && options.isCurrent && !options.isCurrent()) throw new Error('已取消');
+    const answer = await chat([{ role: 'system', content: ctx.sys }].concat(messages), ctx.config, ctx.report);
+    lastRun = ctx.report;
+    return answer;
   }
 
   // 把个人素材拼成可读文本，供 AI 作为"不可违背的事实"使用
@@ -551,35 +625,26 @@ const AI = (function () {
     return lines.join('\n');
   }
   // 根据问题生成答案；context 可为用户已有草稿；materials 为个人素材
-  async function generateAnswer(question, context, materials) {
-    const st = Store.getSettings();
-    const s = st.ai;
-    const targetBand = (st.profile && st.profile.targetBand) || 7.5;
-    const sys = (s.presetPrompt || '').replace(/\{targetBand\}/g, '' + targetBand) ||
-      'You are an expert IELTS speaking examiner and coach. Given an IELTS speaking question, provide a natural, fluent sample answer that would score Band ' + targetBand + '. Return only the answer text, no extra commentary.';
+  async function generateAnswer(question, context, materials, options) {
     let user = 'Question (IELTS Speaking Part ' + question.part + '):\n' + question.title + '\n';
     if (context && context.trim()) user += '\nMy draft / notes:\n' + context + '\n';
     const mat = materialText(materials);
     if (mat) user += '\nMy own materials (use these facts; do not contradict or replace them):\n' + mat + '\n';
     user += '\nPlease provide a complete sample answer.';
-    return chat([{ role: 'system', content: sys }, { role: 'user', content: user }]);
+    return contextualChat(question, [{ role: 'user', content: user }], options);
   }
 
   // 微调：基于已有答案提出修改要求
   async function refineAnswer(question, currentAnswer, instruction) {
-    const st = Store.getSettings();
-    const targetBand = (st.profile && st.profile.targetBand) || 7.5;
-    const sys = (st.ai.presetPrompt || '').replace(/\{targetBand\}/g, '' + targetBand) ||
-      'You are an expert IELTS speaking coach. Given an IELTS speaking question, provide a revised answer that would score Band ' + targetBand + '. Return the revised answer only.';
     const user =
       'Question (Part ' + question.part + '): ' + question.title + '\n' +
       'Current answer:\n' + currentAnswer + '\n\n' +
       'Instruction for revision:\n' + instruction + '\n\n' +
       'Please return the revised answer only.';
-    return chat([{ role: 'system', content: sys }, { role: 'user', content: user }]);
+    return contextualChat(question, [{ role: 'user', content: user }]);
   }
 
-  return { chat, generateAnswer, refineAnswer };
+  return { chat, generateAnswer, refineAnswer, contextualChat, getLastRun: () => lastRun, clearRouteCache: () => routeCache.clear() };
 })();
 
 

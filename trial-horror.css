@@ -1,0 +1,46 @@
+/* Four new studies; decoration stays separate from reading and editing surfaces. */
+html[data-theme="trial-decay"] .library-view>.library-hero { border-radius:45% 9% 23% 7% / 11% 17% 12% 9%; background:radial-gradient(ellipse at 80% 30%,#6c773c55,transparent 67%),#242d1b; border:2px solid #8c9e4d; box-shadow:inset 0 3px 15px #d1dd7a15,inset 0 -12px 35px #0a140e88,0 15px 45px #00000035; }
+html[data-theme="trial-decay"] :is(.toolbar,.folder-head,.card,.qblock,.answer-read,.note-block) { border-radius:29px 17px 31px 12px; border:1px solid #858e4d70; background:radial-gradient(ellipse at 95% 0%,#7b844b22,transparent 60%),#24291c; box-shadow:inset 0 2px 4px #cfdb8b10,0 6px 22px #00000020; }
+html[data-theme="trial-decay"] .study-summary>div { border-radius:37% 23% 29% 15% / 20% 28% 17% 25%; border-bottom:3px solid #6e8347; background:#2d3520; }
+html[data-theme="trial-decay"] .primary { border-radius:37% 20% 28% 18% / 40% 40% 35% 35%; background:linear-gradient(#c7cf80,#92a052); box-shadow:inset 0 2px 3px #f3f5be55,0 5px 14px #00000030; }
+html[data-theme="trial-decay"] .trial-seal { rotate:-9deg; border-radius:45% 40% 25% 40%; background:#8fa34d22; }
+html[data-theme="trial-decay"] .folder-head { border-left:5px solid #8a9c4a; }
+html[data-theme="trial-decay"] .topbar { border-bottom:2px solid #77843d66; }
+html[data-theme="trial-decay"] .select-menu { border-radius:25px 11px 29px 12px; background:#2d3421; }
+html[data-theme="trial-scorn"] .library-view>.library-hero { border-radius:100px 100px 10px 10px; background:repeating-linear-gradient(91deg,#a18c6410 0 1px,transparent 1px 15px),radial-gradient(ellipse at 80% 30%,#59443288,transparent 65%),#2b241c; border:2px solid #7e6b4e; box-shadow:inset 0 0 0 5px #211b15,inset 0 0 0 6px #a68c6044,0 16px 35px #00000030; }
+html[data-theme="trial-scorn"] :is(.toolbar,.folder-head,.card,.qblock,.answer-read,.note-block) { border:1px solid #9c825c70; border-radius:5px; box-shadow:inset 0 2px #bba27d14,inset 0 -2px #17140e88,0 5px 20px #00000025; background:linear-gradient(110deg,#372e23,#2b251f); }
+html[data-theme="trial-scorn"] .study-summary>div { border-radius:30px 30px 3px 3px; background:linear-gradient(90deg,#2b241c,#413629,#2b241c); border-top:3px double #aa936b; }
+html[data-theme="trial-scorn"] .folder-head { border-inline:5px double #9b8259; }
+html[data-theme="trial-scorn"] .primary { color:#211b15; background:linear-gradient(#c6ad82,#9e8056); border-radius:4px; box-shadow:inset 0 1px #e5d2a6,0 3px 0 #1c1712; }
+html[data-theme="trial-scorn"] .trial-seal { border-radius:50% 50% 8% 8%; rotate:0deg; border:3px double #9b825e; }
+html[data-theme="trial-scorn"] .hero-copy h1 { font-weight:400; letter-spacing:.03em; }
+html[data-theme="trial-saya"] .library-view>.library-hero { border-radius:70px 8px 65px 8px; border:1px solid #95767d88; background:radial-gradient(ellipse at 14% 24%,#fffdf5 0%,#f7f7e9 32%,transparent 70%),linear-gradient(130deg,#f9f9eb,#a5c2af); box-shadow:inset -7px -3px #905d6a33,0 13px 36px #74425216; }
+html[data-theme="trial-saya"] .library-view>.library-hero::after { content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:repeating-radial-gradient(ellipse at 110% 140%,transparent 0 50px,#7a4b5c0c 51px 53px,transparent 54px 70px); }
+html[data-theme="trial-saya"] .folder-head { border-radius:24px 4px 24px 4px; border-left:4px solid #895466; background:linear-gradient(100deg,#f8faf0,#e8efe4); }
+html[data-theme="trial-saya"] .study-summary>div { border-radius:4px 24px 4px 24px; border-bottom:2px solid #a2788755; }
+html[data-theme="trial-saya"] .card { border-radius:17px 3px 17px 3px; border-color:#986d7e66; }
+html[data-theme="trial-saya"] .primary { background:linear-gradient(115deg,#663d50,#976779); border-radius:7px 19px 7px 19px; }
+html[data-theme="trial-saya"] .trial-seal { border-radius:50% 50% 0 50%; background:#d2dfcf; border-color:#a3baa1; rotate:-20deg; }
+html[data-theme="trial-paradox"] .library-view>.library-hero { border-radius:7px 35px 7px 35px; background:linear-gradient(128deg,#16273b,#23394d); border:1px solid #a9d1d870; box-shadow:inset 5px 0 #a8b3db15,inset -8px 0 #9acdc811,0 12px 35px #00000025; }
+html[data-theme="trial-paradox"] .study-summary>div { border-radius:5px 24px 5px 5px; border-left:3px solid #a1a0c0; border-bottom:2px solid #81b7b6; }
+html[data-theme="trial-paradox"] .folder-head { border-radius:5px 20px 5px 5px; border-left:5px solid #a7a0c2; }
+html[data-theme="trial-paradox"] .card { border-radius:5px 23px 5px 5px; box-shadow:4px 4px 0 #8fabbf15; }
+html[data-theme="trial-paradox"] .trial-seal { rotate:15deg; border-radius:0; box-shadow:6px -5px 0 #9f95bd33; }
+.horror-motion-tools { display:flex; flex-wrap:wrap; align-items:center; gap:9px; margin-top:21px; }
+.horror-motion-tools button { font-size:11px; color:var(--blue); border:1px solid var(--line-strong); background:var(--control); padding:8px 12px; min-height:34px; }
+.horror-motion-tools small { color:var(--muted); font-size:9px; }
+.horror-breathe { animation:horror-breathe calc(10s * var(--motion-factor,1)) ease-in-out infinite; transform-origin:300px 220px; }
+.horror-spores { animation:horror-float calc(12s * var(--motion-factor,1)) ease-in-out infinite; }
+.horror-mist { animation:horror-mist calc(16s * var(--motion-factor,1)) ease-in-out infinite; }
+.horror-white-figure { animation:horror-float calc(13s * var(--motion-factor,1)) ease-in-out infinite; }
+.horror-flowers { animation:horror-mist calc(12s * var(--motion-factor,1)) ease-in-out infinite; }
+.horror-depth { transform-origin:300px 210px; }
+html.horror-motion-on:not(.quiet-motion) .trial-art[data-trial-scene="paradox"] .horror-depth { animation:horror-perspective calc(20s * var(--motion-factor,1)) ease-in-out infinite; }
+@keyframes horror-breathe { 50% { scale:1.015 .99; } }
+@keyframes horror-float { 50% { translate:0 -4px; } }
+@keyframes horror-mist { 50% { translate:5px 0; opacity:.65; } }
+@keyframes horror-perspective { 25% { transform:perspective(1000px) rotateY(2deg) rotateZ(.6deg); } 75% { transform:perspective(1000px) rotateY(-2deg) rotateZ(-.6deg); } }
+html.quiet-motion .trial-scene * { animation:none!important; }
+@media(prefers-reduced-motion:reduce) { .trial-scene * { animation:none!important; } }
+@media(max-width:700px) { html[data-theme="trial-scorn"] .library-view>.library-hero { border-radius:42px 42px 8px 8px; } .horror-motion-tools { gap:7px; margin-top:16px; } }
+

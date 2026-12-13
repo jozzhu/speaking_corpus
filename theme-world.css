@@ -1,0 +1,91 @@
+/* Atmosphere drifts across the entire viewport, beyond the Hero. */
+.theme-world { position:fixed; inset:0; overflow:hidden; pointer-events:none!important; z-index:7; isolation:isolate; contain:strict; --world-x:0px; --world-y:0px; }
+.theme-world * { pointer-events:none!important; }
+.world-aurora { position:absolute; inset:-15%; opacity:.12; mix-blend-mode:screen; transform:translate(var(--world-x),var(--world-y)); transition:transform 1.5s ease-out; }
+.world-aurora i { position:absolute; width:65%; height:60%; left:-20%; top:5%; background:radial-gradient(ellipse,var(--world-a),transparent 65%); animation:world-breathe 17s ease-in-out infinite alternate; }
+.world-aurora i+i { left:65%; top:45%; background:radial-gradient(ellipse,var(--world-b),transparent 65%); animation-delay:-9s; }
+.world-seal { position:absolute; right:-110px; top:34%; width:280px; height:280px; color:var(--world-a); opacity:.045; animation:world-revolve 100s linear infinite; }
+.theme-world svg { display:block; width:100%; height:100%; fill:currentColor; }
+.world-orbit { position:absolute; width:430px; height:430px; left:-270px; top:18%; color:var(--world-a); opacity:.09; animation:world-revolve 90s linear infinite reverse; }
+.world-orbit i { position:absolute; inset:0; border:1px solid currentColor; border-radius:50%; }
+.world-orbit i:nth-child(2) { inset:22px; border-style:dashed; }
+.world-orbit i:nth-child(3) { inset:48px; border-width:3px; border-style:double; }
+.world-drifters { position:absolute; inset:-90px; transform:translate(var(--world-x),var(--world-y)); transition:transform 1.8s ease-out; }
+.world-lane { position:absolute; left:var(--x); top:var(--y); width:var(--size); height:var(--size); opacity:0; animation:world-wander var(--duration) ease-in-out var(--delay) infinite; }
+.world-lane>i { display:block; width:100%; height:100%; filter:drop-shadow(0 0 5px currentColor); animation:world-tumble calc(var(--duration)*.7) ease-in-out var(--delay) infinite alternate; }
+[data-flow=fall] .world-lane { top:-50px; animation-name:world-fall; animation-timing-function:linear; }
+[data-flow=rise] .world-lane { top:auto; bottom:-50px; animation-name:world-rise; animation-timing-function:linear; }
+.world-border { position:absolute; left:0; right:0; height:2px; background:linear-gradient(90deg,transparent,var(--world-a),transparent,var(--world-b),transparent); opacity:.4; background-size:180% 100%; animation:world-border 12s ease-in-out infinite alternate; }
+.border-north { top:0; }.border-south { bottom:0; }
+@keyframes world-wander { 0%,100%{opacity:0;transform:translate(-45px,55px) scale(.5)} 20%,75%{opacity:var(--alpha)} 50%{transform:translate(var(--drift),-75px) scale(1.1)} }
+@keyframes world-fall { 0%{opacity:0;transform:translate(0,-60px)} 12%,80%{opacity:var(--alpha)} 100%{opacity:0;transform:translate(var(--drift),calc(100vh + 180px))} }
+@keyframes world-rise { 0%{opacity:0;transform:translate(0,60px) scale(.5)} 15%,80%{opacity:var(--alpha)} 100%{opacity:0;transform:translate(var(--drift),calc(-100vh - 180px)) scale(1.2)} }
+@keyframes world-tumble { to{transform:rotate(var(--turn)) rotateY(35deg)} }
+@keyframes world-revolve { to{transform:rotate(360deg)} }
+@keyframes world-breathe { to{transform:translate(15%,12%) scale(1.4);opacity:.5} }
+@keyframes world-border { to{background-position:100% 0} }
+[data-world=fold] .world-orbit { border:1px solid currentColor; border-radius:0; animation:world-fold 22s ease-in-out infinite alternate; }
+[data-world=fold] .world-orbit i { border-radius:0; transform:rotate(25deg); }
+@keyframes world-fold { to{transform:perspective(600px) rotateY(40deg) rotateZ(75deg) scale(1.35)} }
+[data-world=arcane] .world-seal { width:400px;height:400px;right:-180px;opacity:.08; }
+[data-world=imperial] .world-orbit { left:calc(50% - 215px);top:-340px;opacity:.22;box-shadow:0 0 65px #eace8d33; }
+[data-world=brass] .world-lane>i,[data-world=volcanic] .world-lane>i { filter:drop-shadow(0 0 9px #f56a25); }
+[data-world=slime] .world-lane,[data-world=cauldron] .world-lane { filter:drop-shadow(0 0 6px #9ab34066); }
+[data-world=bone] .world-orbit { border:12px double currentColor; border-radius:46% 54% 35% 65%; }
+[data-world=toy] .world-lane>i { animation:world-toy 4s ease-in-out var(--delay) infinite alternate; }
+@keyframes world-toy { to{transform:translateY(-26px) rotate(75deg) scale(.8,1.1)} }
+[data-world=velvet] .world-orbit { border:9px double currentColor;box-shadow:0 0 35px #cb9ddd22; }
+[data-world=porcelain] .world-orbit { left:auto;right:-290px;top:60%;border:5px double currentColor; }
+[data-world=jade] .world-lane>i { filter:drop-shadow(0 0 9px #ffc66a99); }
+[data-world=frost] .world-aurora { opacity:.23; }
+/* A material vocabulary extends to secondary buttons, dropdowns, sliders and panels. */
+html[data-atelier] { --world-radius:9px; --world-line:solid; --world-edge:1px; --world-angle:125deg; }
+html[data-atelier=holo] { --world-radius:2px 15px 2px 15px; --world-angle:90deg; }
+html[data-atelier=toy] { --world-radius:25px; --world-edge:2px; }
+html[data-atelier=ribbon] { --world-radius:6px 19px; --world-line:dashed; }
+html[data-atelier=relic] { --world-radius:4px; --world-edge:2px; }
+html[data-atelier=wind] { --world-radius:22px 5px; --world-angle:45deg; }
+html[data-atelier=jade] { --world-radius:3px 13px; --world-edge:2px; }
+html[data-atelier=lacquer] { --world-radius:3px 18px 3px 18px; --world-angle:160deg; }
+html[data-atelier=botanic] { --world-radius:4px 22px; --world-line:double; --world-edge:3px; }
+html[data-atelier=porcelain] { --world-radius:18px 5px; --world-line:double; --world-edge:3px; }
+html[data-atelier=volcanic] { --world-radius:4px 17px 4px 4px; --world-edge:2px; }
+html[data-atelier=frost] { --world-radius:3px; --world-line:double; --world-edge:3px; }
+html[data-atelier=slime] { --world-radius:17px 25px 13px 20px; --world-edge:2px; }
+html[data-atelier=bone] { --world-radius:22px 4px 15px 5px; --world-line:double; --world-edge:3px; }
+html[data-atelier=dream] { --world-radius:4px 22px 4px 22px; --world-line:dotted; --world-edge:2px; }
+html[data-atelier=fold] { --world-radius:0; --world-angle:35deg; }
+html[data-atelier=brass] { --world-radius:2px; --world-line:double; --world-edge:3px; }
+html[data-atelier=arcane] { --world-radius:18px 2px 18px 2px; --world-angle:65deg; }
+html[data-atelier=cauldron] { --world-radius:25px 17px 21px 11px; --world-line:dotted; --world-edge:2px; }
+html[data-atelier=velvet] { --world-radius:25px 4px 25px 4px; --world-line:double; --world-edge:3px; }
+html[data-atelier=imperial] { --world-radius:3px 3px 14px 14px; --world-line:double; --world-edge:3px; }
+html[data-atelier] :is(button:not(.primary),.select-trigger) { border-radius:var(--world-radius);border-style:var(--world-line);border-width:var(--world-edge); }
+html[data-atelier] :is(button:not(.primary):not(:disabled),.select-trigger) { background-image:linear-gradient(var(--world-angle),color-mix(in srgb,var(--atelier-a) 11%,transparent),transparent 50%,color-mix(in srgb,var(--atelier-b) 8%,transparent)); }
+html[data-atelier] :is(.select-menu,.layout-popover,.modal-box) { border:1px solid var(--atelier-a);box-shadow:inset 0 0 0 4px color-mix(in srgb,var(--atelier-a) 8%,transparent),0 12px 65px color-mix(in srgb,var(--atelier-b) 22%,#0003); }
+html[data-atelier] :is(input,textarea):focus { outline-color:var(--atelier-a);box-shadow:0 0 0 3px color-mix(in srgb,var(--atelier-a) 15%,transparent); }
+html[data-atelier] input[type=range] { accent-color:var(--atelier-a); }
+html[data-atelier] input[type=range]::-webkit-slider-thumb { border:2px solid var(--atelier-b);box-shadow:0 0 12px color-mix(in srgb,var(--atelier-a) 50%,transparent); }
+html[data-atelier] ::-webkit-scrollbar-thumb { background:linear-gradient(var(--atelier-a),var(--atelier-b));border:3px solid var(--page);border-radius:12px; }
+.manual-secret-clue { color:#cf3446!important; font-weight:600; }
+html[data-theme=dark] .manual-secret-clue { color:#ff8792!important; }
+.note-delete { color:var(--danger,#bc475a);margin-left:auto; }
+.portal-category-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.portal-category-copy b { font-size:14px; }
+.world-asleep *,.atelier-paused .theme-world * { animation-play-state:paused!important; }
+/* These exhibition effects own their pacing, independently of ordinary UI motion controls. */
+@media(prefers-reduced-motion:no-preference) {
+ html[data-atelier] .theme-world .world-lane { animation:world-wander var(--duration) ease-in-out var(--delay) infinite!important; }
+ html[data-atelier] .theme-world[data-flow=fall] .world-lane { animation:world-fall var(--duration) linear var(--delay) infinite!important; }
+ html[data-atelier] .theme-world[data-flow=rise] .world-lane { animation:world-rise var(--duration) linear var(--delay) infinite!important; }
+ html[data-atelier] .theme-world .world-lane>i { animation:world-tumble calc(var(--duration)*.7) ease-in-out var(--delay) infinite alternate!important; }
+ html[data-atelier] .theme-world[data-world=toy] .world-lane>i { animation:world-toy 4s ease-in-out var(--delay) infinite alternate!important; }
+ html[data-atelier] .theme-world .world-seal { animation:world-revolve 100s linear infinite!important; }
+ html[data-atelier] .theme-world .world-orbit { animation:world-revolve 90s linear infinite reverse!important; }
+ html[data-atelier] .theme-world[data-world=fold] .world-orbit { animation:world-fold 22s ease-in-out infinite alternate!important; }
+ html[data-atelier] .theme-world .world-aurora i { animation:world-breathe 17s ease-in-out infinite alternate!important; }
+ html[data-atelier] .theme-world .world-border { animation:world-border 12s ease-in-out infinite alternate!important; }
+}
+@media(max-width:900px) { .portal-category-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.world-lane:nth-child(n+21){display:none}.world-seal{width:160px;height:160px;right:-75px}.world-orbit{opacity:.05} }
+@media(max-width:480px) { .portal-category-grid{grid-template-columns:1fr} }
+@media(prefers-reduced-motion:reduce) { .theme-world *{animation:none!important;transition:none!important}.world-drifters{display:none}.world-aurora{opacity:.06} }

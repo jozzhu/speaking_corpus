@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>20 个世界 · 精装彩蛋主题</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="trial-themes.css"><link rel="stylesheet" href="trial-horror.css"><link rel="stylesheet" href="trial-warp.css"><link rel="stylesheet" href="trial-atelier.css"><link rel="stylesheet" href="trial-cinema.css">
+  <style>body{background:#f5f4f0;color:#343945}html{background:#f5f4f0}</style>
+  <link rel="stylesheet" href="theme-world.css">
+</head>
+<body>
+  <main class="showroom">
+    <header class="showroom-intro"><div><span class="eyebrow">TWENTY WORLDS / ONE JOURNEY</span><h1>换一个世界，<br>继续你的故事。</h1></div><p>20 套主题，每一套都有自己的色彩、材质和动态效果。<br>挑一个世界，带着你原有的题库与笔记继续学习。</p></header>
+    <section id="theme-showroom" class="showroom-grid" aria-label="20 套主题"></section>
+  </main>
+  <script src="core.js"></script><script src="style-catalog.js"></script><script src="themes.js"></script><script src="hero-scenes.js"></script><script src="trial-horror.js"></script><script src="trial-warp.js"></script><script src="trial-portal.js"></script><script src="trial-themes.js"></script><script src="trial-atelier.js"></script><script src="theme-world.js"></script><script src="trial-cinema.js"></script>
+  <script>
+    Themes.apply('glass');
+    if(new URLSearchParams(location.search).has('overview'))document.documentElement.classList.add('showroom-overview');
+    document.querySelector('#theme-showroom').innerHTML=TrialThemes.items.map((t,i)=>{
+      const tokens=Object.entries(Themes.get(t.id).tokens).map(([k,v])=>k+':'+v).join(';').replaceAll('"','&quot;');
+      return '<a class="showroom-card" href="index.html?theme='+t.id+'" style="'+tokens+'"><div class="showroom-art"><span class="showroom-number">'+String(i+1).padStart(2,'0')+' / '+t.tag+'</span>'+TrialThemes.artwork(t)+'</div><div class="showroom-caption"><h2>'+t.name+'</h2><p>'+t.description+'</p><span class="showroom-open"><span>'+[t.page,t.accent,t.second].map(c=>'<i style="background:'+c+'"></i>').join('')+'</span><span>进入这个世界 ↗</span></span></div></a>';
+    }).join('');
+  </script>
+</body>
+</html>
